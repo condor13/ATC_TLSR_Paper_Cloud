@@ -244,6 +244,24 @@ _attribute_ram_code_ void epd_display_tiff(uint8_t *pData, int iSize)
     EPD_Display(epd_buffer, epd_buffer_size, 1);
 }
 
+// Drawing resolution of the detected panel (height rounded up to whole bytes)
+static void epd_get_resolution(uint16_t *w, uint16_t *h)
+{
+    *w = 250;
+    *h = 128; // 122 real pixel, but needed to have a full byte
+    if (epd_model == 3)
+    {
+        *w = 200;
+        *h = 200;
+    }
+    else if (epd_model == 4)
+    {
+        *w = 212;
+        *h = 104;
+    }
+    // models 5/6 (3.5") are placeholders and use the 2.13" layout for now
+}
+
 extern uint8_t mac_public[6];
 _attribute_ram_code_ void epd_display(uint32_t time_is, uint16_t battery_mv, int16_t temperature, uint8_t full_or_partial)
 {
@@ -254,38 +272,8 @@ _attribute_ram_code_ void epd_display(uint32_t time_is, uint16_t battery_mv, int
     {
         EPD_detect_model();
     }
-    uint16_t resolution_w = 250;
-    uint16_t resolution_h = 128; // 122 real pixel, but needed to have a full byte
-    if (epd_model == 1)
-    {
-        resolution_w = 250;
-        resolution_h = 128; // 122 real pixel, but needed to have a full byte
-    }
-    else if (epd_model == 2)
-    {
-        resolution_w = 250;
-        resolution_h = 128; // 122 real pixel, but needed to have a full byte
-    }
-    else if (epd_model == 3)
-    {
-        resolution_w = 200;
-        resolution_h = 200;
-    }
-    else if (epd_model == 4)
-    {
-        resolution_w = 212;
-        resolution_h = 104;
-    }
-    else if (epd_model == 5)
-    {// Just as placeholder right now, needs a complete different driving because of RAM limits
-        resolution_w = 250;
-        resolution_h = 128; // 122 real pixel, but needed to have a full byte
-    }
-    else if (epd_model == 6)
-    {// Just as placeholder right now, needs a complete different driving because of RAM limits
-        resolution_w = 250;
-        resolution_h = 128; // 122 real pixel, but needed to have a full byte
-    }
+    uint16_t resolution_w, resolution_h;
+    epd_get_resolution(&resolution_w, &resolution_h);
 
     obdCreateVirtualDisplay(&obd, resolution_w, resolution_h, epd_temp);
     obdFill(&obd, 0, 0); // fill with white
@@ -318,4 +306,148 @@ _attribute_ram_code_ void epd_display_char(uint8_t data)
 _attribute_ram_code_ void epd_clear(void)
 {
     memset(epd_buffer, 0x00, epd_buffer_size);
+}
+
+
+// ---------------------------------------------------------------------------
+// Pager screen
+// ---------------------------------------------------------------------------
+
+#define PAGER_HEADER_H 20
+#define PAGER_MARGIN 3
+#define PAGER_MAX_LINES 12
+
+static int text_width(const GFXfont *font, const char *s, int len)
+{
+    int w = 0;
+    for (int i = 0; i < len; i++)
+    {
+        uint8_t c = s[i];
+        if (c < font->first || c > font->last)
+            continue;
+        w += font->glyph[c - font->first].xAdvance;
+    }
+    return w;
+}
+
+// Greedy word wrap. Fills starts/lens with up to max_lines lines and returns the
+// number of lines needed for the whole text (may be larger than max_lines).
+static int wrap_text(const GFXfont *font, const char *text, int max_w,
+                     int *starts, int *lens, int max_lines)
+{
+    int lines = 0;
+    int pos = 0;
+    int n = strlen(text);
+    while (pos < n)
+    {
+        while (pos < n && text[pos] == ' ') // no leading spaces on a line
+            pos++;
+        if (pos >= n)
+            break;
+        int end = pos;      // exclusive end of what fits
+        int last_break = -1; // end of the last whole word that fits
+        while (end < n && text[end] != '\n')
+        {
+            if (text_width(font, text + pos, end - pos + 1) > max_w)
+                break;
+            end++;
+            if (end == n || text[end] == ' ' || text[end] == '\n')
+                last_break = end;
+        }
+        if (end < n && text[end] != '\n' && last_break > pos)
+            end = last_break; // break at a word boundary
+        if (end == pos)       // single glyph wider than the line, take it anyway
+            end++;
+        if (lines < max_lines)
+        {
+            starts[lines] = pos;
+            lens[lines] = end - pos;
+        }
+        lines++;
+        pos = end;
+        if (pos < n && text[pos] == '\n')
+            pos++;
+    }
+    return lines;
+}
+
+static void draw_line(const GFXfont *font, int x, int y, const char *s, int len, uint8_t color)
+{
+    char buff[64];
+    if (len > (int)sizeof(buff) - 1)
+        len = sizeof(buff) - 1;
+    memcpy(buff, s, len);
+    buff[len] = 0;
+    obdWriteStringCustom(&obd, (GFXfont *)font, x, y, buff, color);
+}
+
+void epd_display_message(const char *title, const char *body, uint32_t time_is, uint8_t full_or_partial)
+{
+    if (epd_update_state)
+        return;
+    if (!epd_model)
+        EPD_detect_model();
+
+    uint16_t w, h;
+    epd_get_resolution(&w, &h);
+    uint16_t visible_h = (h == 128) ? 122 : h;
+
+    obdCreateVirtualDisplay(&obd, w, h, epd_temp);
+    obdFill(&obd, 0, 0); // white
+
+    // Header bar: title left, clock and BLE marker right, white on black
+    char buff[24];
+    const GFXfont *small = &Dialog_plain_16;
+    obdRectangle(&obd, 0, 0, w - 1, PAGER_HEADER_H - 1, 1, 1);
+    sprintf(buff, "%s%02d:%02d", ble_get_connected() ? "* " : "", ((time_is / 60) / 60) % 24, (time_is / 60) % 60);
+    int clock_w = text_width(small, buff, strlen(buff));
+    obdWriteStringCustom(&obd, (GFXfont *)small, w - clock_w - PAGER_MARGIN, 15, buff, 0);
+    int title_max = w - clock_w - 3 * PAGER_MARGIN;
+    int title_len = strlen(title);
+    while (title_len > 0 && text_width(small, title, title_len) > title_max)
+        title_len--;
+    draw_line(small, PAGER_MARGIN, 15, title, title_len, 0);
+
+    // Body: use the large font if the whole text fits, otherwise the small one
+    int starts[PAGER_MAX_LINES], lens[PAGER_MAX_LINES];
+    int body_w = w - 2 * PAGER_MARGIN;
+    int body_h = visible_h - PAGER_HEADER_H - PAGER_MARGIN;
+    const GFXfont *font = &Special_Elite_Regular_30;
+    int max_lines = body_h / font->yAdvance;
+    int lines = wrap_text(font, body, body_w, starts, lens, PAGER_MAX_LINES);
+    if (lines > max_lines)
+    {
+        font = small;
+        max_lines = body_h / font->yAdvance;
+        if (max_lines > PAGER_MAX_LINES)
+            max_lines = PAGER_MAX_LINES;
+        lines = wrap_text(font, body, body_w, starts, lens, PAGER_MAX_LINES);
+    }
+
+    int shown = (lines > max_lines) ? max_lines : lines;
+    int line_h = font->yAdvance;
+    int baseline = PAGER_HEADER_H + line_h - (line_h / 4);
+    for (int i = 0; i < shown; i++)
+    {
+        int len = lens[i];
+        if (i == shown - 1 && lines > shown) // truncated: end with ".."
+        {
+            char last[64];
+            if (len > (int)sizeof(last) - 3)
+                len = sizeof(last) - 3;
+            memcpy(last, body + starts[i], len);
+            while (len > 0 && text_width(font, last, len) + text_width(font, "..", 2) > body_w)
+                len--;
+            last[len++] = '.';
+            last[len++] = '.';
+            draw_line(font, PAGER_MARGIN, baseline + i * line_h, last, len, 1);
+        }
+        else
+        {
+            draw_line(font, PAGER_MARGIN, baseline + i * line_h, body + starts[i], len, 1);
+        }
+    }
+
+    FixBuffer(epd_temp, epd_buffer, w, h);
+    EPD_Display(epd_buffer, w * h / 8, full_or_partial);
 }

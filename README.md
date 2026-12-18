@@ -20,6 +20,42 @@ https://atc1441.github.io/ATC_TLSR_Paper_Image_Upload.html
 WebBluetooth Firmware OTA Flashing:
 https://atc1441.github.io/ATC_TLSR_Paper_OTA_writing.html
 
+#### Pager mode (phone -> e-paper, BLE + NFC)
+The firmware can work as a small pager next to your phone: the phone pushes short text
+messages which are drawn on the e-paper (header bar with sender/title and clock, body
+word-wrapped, large font when the text is short).
+
+Phone side: open `Pager_Web/index.html` over HTTPS (e.g. GitHub Pages) in Chrome on
+Android or desktop (Web Bluetooth; on iOS use the Bluefy browser). Connect, type, send.
+"Live" sends while you type (at most every 1.5 s, e-paper is slow).
+
+NFC (FM11NC08I, models with "N"): the tag now behaves as an NFC Forum Type 4 tag.
+- Tapping the pager with a phone opens the "tap link" (set it with *Use this page as tap
+  link*). The link gets `#ESL_XXXXXX` appended so the page connects to the right pager.
+- Writing a Text NDEF record to the tag (the page's *Send by NFC tap*, or any NFC writer
+  app) shows it as a message. Writing a URI record sets the tap link.
+- A tap also wakes the device and stops the alert LED.
+
+BLE protocol, written to the image characteristic `4B646063-6264-F3A7-8941-E65356EA82FE`:
+
+Opcode | Payload | Meaning
+:-----:|---------|--------
+0x16 | flags, title_len, title, body | whole message in one write
+0x10 | title | start a message (clears body)
+0x11 | text | append to body (chunked writes for small MTU)
+0x12 | flags | show the message
+0x13 | - | dismiss, back to the clock screen
+0x14 | uri_prefix, uri | NFC tap link (NDEF URI code, 0x04 = https://, max 63 bytes; 0xFF clears). Sent in one write, needs MTU > 65
+0x15 | - | acknowledge alert
+
+Flags: bit0 = full refresh (otherwise partial, a full refresh is forced every 10 messages),
+bit1 = alert (red LED flash every 2 s until acknowledged). Text is printable ASCII only,
+the web page transliterates accents. Set the time with the RxTx characteristic
+(`0xDD` + 32 bit big-endian local time), the web page does this on connect.
+
+Note: mirroring *all* phone notifications needs a native Android app with a notification
+listener that writes opcode 0x16; a web page cannot read notifications.
+
 #### Compiling:
 Python needs to be installed
 ##### Windows:

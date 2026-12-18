@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESL Pager</title>
+<style>
+  :root { color-scheme: light dark; --accent: #2563eb; --muted: #6b7280; --line: #d1d5db; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; max-width: 560px; margin-inline: auto; }
+  h1 { font-size: 1.3rem; margin: 0 0 4px; }
+  p.sub { color: var(--muted); margin: 0 0 16px; font-size: .9rem; }
+  section { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+  h2 { font-size: 1rem; margin: 0 0 8px; }
+  label { display: block; font-size: .85rem; color: var(--muted); margin: 8px 0 4px; }
+  input[type=text], textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+  textarea { min-height: 96px; resize: vertical; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  button { font: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: transparent; cursor: pointer; }
+  button.primary { background: var(--accent); color: white; border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .check { display: inline-flex; gap: 6px; align-items: center; font-size: .9rem; color: inherit; margin: 0; }
+  #status { font-weight: 600; }
+  #log { font: 12px ui-monospace, monospace; color: var(--muted); white-space: pre-wrap; max-height: 140px; overflow: auto; margin: 0; }
+  .hint { font-size: .8rem; color: var(--muted); margin-top: 6px; }
+</style>
+</head>
+<body>
+<h1>ESL Pager</h1>
+<p class="sub">Send text from this phone to the e-paper tag over Bluetooth, or tap it with NFC.</p>
+
+<section>
+  <h2>Pager <span id="status">not connected</span></h2>
+  <div class="row">
+    <button id="connect" class="primary">Connect</button>
+    <button id="disconnect" disabled>Disconnect</button>
+    <button id="scan" title="Tap the pager with your phone to pick it">Pick by NFC tap</button>
+  </div>
+  <p class="hint" id="target"></p>
+</section>
+
+<section>
+  <h2>Message</h2>
+  <label for="title">From / title</label>
+  <input id="title" type="text" maxlength="32" placeholder="Mom">
+  <label for="body">Text</label>
+  <textarea id="body" maxlength="256" placeholder="On my way!"></textarea>
+  <div class="row">
+    <label class="check"><input type="checkbox" id="alert" checked> Blink LED until acknowledged</label>
+    <label class="check"><input type="checkbox" id="full"> Full refresh</label>
+    <label class="check"><input type="checkbox" id="live"> Live (send while typing)</label>
+  </div>
+  <div class="row">
+    <button id="send" class="primary" disabled>Send</button>
+    <button id="nfcwrite" title="Hold the phone on the pager">Send by NFC tap</button>
+    <button id="dismiss" disabled>Back to clock</button>
+    <button id="ack" disabled>Stop blinking</button>
+  </div>
+</section>
+
+<section>
+  <h2>NFC tap link</h2>
+  <p class="hint" style="margin-top:0">Store this page's address in the pager's NFC tag. Tapping the pager with a phone then opens this page with the right pager pre-selected.</p>
+  <div class="row">
+    <button id="seturl" disabled>Use this page as tap link</button>
+    <button id="clearurl" disabled>Remove tap link</button>
+  </div>
+</section>
+
+<section>
+  <h2>Log</h2>
+  <label class="check" style="margin-bottom:8px"><input type="checkbox" id="small"> Small packets (use if messages never show up)</label>
+  <pre id="log"></pre>
+</section>
+
+<script>
+// GATT layout of the ATC_TLSR_Paper firmware
+const EPD_SERVICE = '13187b10-eba9-a3ba-044e-83d3217d9a38';
+const EPD_CHAR    = '4b646063-6264-f3a7-8941-e65356ea82fe';
+const RXTX_SERVICE = 0x1f10;
+const RXTX_CHAR    = 0x1f1f;
+
+// Pager opcodes (see Firmware/src/epd_ble_service.c)
+const OP = { BEGIN: 0x10, APPEND: 0x11, SHOW: 0x12, DISMISS: 0x13, SET_URI: 0x14, ACK: 0x15, MESSAGE: 0x16 };
+const FLAG_FULL = 0x01, FLAG_ALERT = 0x02;
+const CHUNK = 18; // safe for the default 23 byte ATT MTU
+
+const $ = id => document.getElementById(id);
+let device = null, epdChar = null, rxtxChar = null;
+let wantedName = null;     // from "#ESL_XXXXXX" (NFC tap link) or an NFC scan
+let singleWriteOk = true;  // falls back to chunked writes if the MTU is small
+let queue = Promise.resolve();
+
+function log(msg) { $('log').textContent = new Date().toLocaleTimeString() + '  ' + msg + '\n' + $('log').textContent; }
+
+function setConnected(on) {
+  $('status').textContent = on ? 'connected to ' + device.name : 'not connected';
+  for (const id of ['send', 'dismiss', 'ack', 'seturl', 'clearurl', 'disconnect']) $(id).disabled = !on;
+  $('connect').disabled = on;
+}
+
+function showTarget() {
+  $('target').textContent = wantedName ? 'Pager: ' + wantedName : '';
+  if (wantedName) $('connect').textContent = 'Connect to ' + wantedName;
+}
+
+// The fonts on the tag are ASCII only: strip accents and map common symbols.
+function toAscii(s) {
+  return s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u2018\u2019\u201a]/g, "'").replace(/[\u201c\u201d\u201e]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-').replace(/\u2026/g, '...').replace(/\u00df/g, 'ss')
+    .replace(/[^\x20-\x7e\n]/g, '');
+}
+const enc = new TextEncoder();
+
+async function connect() {
+  const filters = wantedName ? [{ name: wantedName }] : [{ namePrefix: 'ESL_' }];
+  device = await navigator.bluetooth.requestDevice({ filters, optionalServices: [EPD_SERVICE, RXTX_SERVICE] });
+  device.addEventListener('gattserverdisconnected', onDisconnected);
+  await openGatt();
+}
+
+async function openGatt() {
+  log('connecting to ' + device.name + ' ...');
+  const server = await device.gatt.connect();
+  epdChar = await (await server.getPrimaryService(EPD_SERVICE)).getCharacteristic(EPD_CHAR);
+  rxtxChar = await (await server.getPrimaryService(RXTX_SERVICE)).getCharacteristic(RXTX_CHAR);
+  setConnected(true);
+  await syncTime();
+  log('connected');
+}
+
+let userDisconnect = false;
+async function onDisconnected() {
+  setConnected(false);
+  epdChar = rxtxChar = null;
+  if (userDisconnect) { userDisconnect = false; return; }
+  log('connection lost, reconnecting ...');
+  for (let i = 0; i < 5 && device && !device.gatt.connected; i++) {
+    try { await openGatt(); return; } catch (e) { await new Promise(r => setTimeout(r, 2000 * (i + 1))); }
+  }
+  log('could not reconnect');
+}
+
+// The tag shows local wall-clock time
+async function syncTime() {
+  const now = new Date();
+  const local = Math.floor(now.getTime() / 1000) - now.getTimezoneOffset() * 60;
+  const b = new Uint8Array([0xDD, local >>> 24, (local >>> 16) & 0xff, (local >>> 8) & 0xff, local & 0xff]);
+  await rxtxChar.writeValueWithResponse(b);
+}
+
+function write(bytes) { return epdChar.writeValueWithResponse(bytes); }
+
+function packet(op, payload = new Uint8Array()) {
+  const b = new Uint8Array(1 + payload.length); b[0] = op; b.set(payload, 1); return b;
+}
+
+async function sendMessage(title, body, flags) {
+  const t = enc.encode(toAscii(title)).slice(0, 32);
+  const m = enc.encode(toAscii(body)).slice(0, 256);
+  if (singleWriteOk && !$('small').checked) {
+    const b = new Uint8Array(3 + t.length + m.length);
+    b.set([OP.MESSAGE, flags, t.length]); b.set(t, 3); b.set(m, 3 + t.length);
+    try { await write(b); return; }
+    catch (e) { singleWriteOk = false; log('long write refused (' + e.message + '), using chunks'); }
+  }
+  await write(packet(OP.BEGIN, t.slice(0, CHUNK)));
+  for (let i = 0; i < m.length; i += CHUNK) await write(packet(OP.APPEND, m.slice(i, i + CHUNK)));
+  await write(packet(OP.SHOW, new Uint8Array([flags])));
+}
+
+function flags() { return ($('alert').checked ? FLAG_ALERT : 0) | ($('full').checked ? FLAG_FULL : 0); }
+
+function enqueue(fn) {
+  queue = queue.then(fn).catch(e => log('error: ' + e.message));
+  return queue;
+}
+
+// Live mode: send at most one update per 1.5 s while typing (e-paper is slow)
+let liveTimer = null;
+function onType() {
+  if (!$('live').checked || !epdChar) return;
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => enqueue(() => sendMessage($('title').value, $('body').value, $('full').checked ? FLAG_FULL : 0)), 1500);
+}
+
+// NFC tap link: NDEF URI identifier codes
+function uriPacket(url) {
+  const prefixes = [[0x04, 'https://'], [0x03, 'http://'], [0x02, 'https://www.'], [0x01, 'http://www.']];
+  let code = 0x00, rest = url;
+  for (const [c, p] of prefixes.sort((a, b) => b[1].length - a[1].length)) {
+    if (url.startsWith(p)) { code = c; rest = url.slice(p.length); break; }
+  }
+  const r = enc.encode(rest);
+  if (r.length > 63) throw new Error('URL too long for the tag (max 63 bytes after https://)');
+  const b = new Uint8Array(2 + r.length); b[0] = OP.SET_URI; b[1] = code; b.set(r, 2); return b;
+}
+
+async function nfcScan() {
+  if (!('NDEFReader' in window)) { log('Web NFC needs Chrome on Android'); return; }
+  const reader = new NDEFReader();
+  const ctrl = new AbortController();
+  await reader.scan({ signal: ctrl.signal });
+  log('hold the phone on the pager ...');
+  reader.onreading = ev => {
+    for (const rec of ev.message.records) {
+      if (rec.recordType === 'text') {
+        const name = new TextDecoder(rec.encoding || 'utf-8').decode(rec.data);
+        if (/^ESL_[0-9A-F]{6}$/.test(name)) { wantedName = name; showTarget(); log('found ' + name + ', press Connect'); ctrl.abort(); }
+      }
+    }
+  };
+}
+
+async function nfcWrite() {
+  if (!('NDEFReader' in window)) { log('Web NFC needs Chrome on Android'); return; }
+  const text = toAscii(($('title').value ? $('title').value + ': ' : '') + $('body').value).slice(0, 150);
+  log('hold the phone on the pager ...');
+  await new NDEFReader().write({ records: [{ recordType: 'text', lang: 'en', data: text }] });
+  log('written over NFC');
+}
+
+$('connect').onclick = () => enqueue(connect);
+$('disconnect').onclick = () => { userDisconnect = true; device && device.gatt.disconnect(); };
+$('scan').onclick = () => nfcScan().catch(e => log('NFC: ' + e.message));
+$('send').onclick = () => enqueue(() => sendMessage($('title').value, $('body').value, flags()).then(() => log('sent')));
+$('nfcwrite').onclick = () => nfcWrite().catch(e => log('NFC: ' + e.message));
+$('dismiss').onclick = () => enqueue(() => write(packet(OP.DISMISS)));
+$('ack').onclick = () => enqueue(() => write(packet(OP.ACK)));
+$('seturl').onclick = () => enqueue(async () => {
+  const url = location.origin + location.pathname;
+  await write(uriPacket(url)); log('tap link set to ' + url);
+});
+$('clearurl').onclick = () => enqueue(() => write(new Uint8Array([OP.SET_URI, 0xFF])).then(() => log('tap link removed')));
+$('title').oninput = onType;
+$('body').oninput = onType;
+
+// Opened from an NFC tap: "...#ESL_XXXXXX"
+const m = location.hash.match(/ESL_[0-9A-F]{6}/);
+if (m) wantedName = m[0];
+showTarget();
+if (!navigator.bluetooth) log('Web Bluetooth is not available in this browser (use Chrome on Android/desktop, or Bluefy on iOS)');
+</script>
+</body>
+</html>

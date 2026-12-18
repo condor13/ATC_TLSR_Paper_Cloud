@@ -14,3 +14,4 @@ void epd_set_sleep(void);
 uint8_t epd_state_handler(void);
 void epd_display_char(uint8_t data);
 void epd_clear(void);
+void epd_display_message(const char *title, const char *body, uint32_t time_is, uint8_t full_or_partial);

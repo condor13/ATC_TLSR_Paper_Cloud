@@ -13,6 +13,8 @@
 #include "epd.h"
 #include "time.h"
 #include "bart_tif.h"
+#include "nfc.h"
+#include "pager.h"
 
 RAM uint8_t battery_level;
 RAM uint16_t battery_mv;
@@ -20,6 +22,8 @@ RAM int16_t temperature;
 
 RAM uint8_t hour_refresh = 100;
 RAM uint8_t minute_refresh = 100;
+RAM uint8_t epd_busy_wakeup = 0;
+RAM uint8_t nfc_wakeup_armed = 1; // init_nfc() arms it
 
 // Settings
 extern settings_struct settings;
@@ -41,6 +45,7 @@ _attribute_ram_code_ void user_init_deepRetn(void)
     blc_ll_initBasicMCU();
     rf_set_power_level_index(RF_POWER_P3p01dBm);
     blc_ll_recoverDeepRetention();
+    init_nfc_deep();
 }
 
 _attribute_ram_code_ void main_loop(void)
@@ -58,8 +63,18 @@ _attribute_ram_code_ void main_loop(void)
         ble_send_temp(EPD_read_temp() * 10);
     }
 
+    nfc_handler();
+    if (nfc_take_field_event())
+        pager_ack(); // tapping the pager with a phone acknowledges an alert
+    pager_handler();
+
     uint8_t current_minute = (get_time() / 60) % 60;
-    if (current_minute != minute_refresh)
+    if (current_minute != minute_refresh && pager_is_active())
+    {
+        minute_refresh = current_minute;
+        pager_minute_tick(); // redraws the message header clock
+    }
+    else if (current_minute != minute_refresh)
     {
         minute_refresh = current_minute;
         uint8_t current_hour = ((get_time() / 60) / 60) % 24;
@@ -86,12 +101,30 @@ _attribute_ram_code_ void main_loop(void)
 
     if (epd_state_handler()) // if epd_update is ongoing enable gpio wakeup to put the display to sleep as fast as possible
     {
-        cpu_set_gpio_wakeup(EPD_BUSY, 1, 1);
+        if (!epd_busy_wakeup)
+        {
+            cpu_set_gpio_wakeup(EPD_BUSY, 1, 1);
+            epd_busy_wakeup = 1;
+        }
         bls_pm_setWakeupSource(PM_WAKEUP_PAD);
         bls_pm_setSuspendMask(SUSPEND_DISABLE);
     }
     else
     {
+        if (epd_busy_wakeup) // EPD_BUSY must not wake us once the panel sleeps
+        {
+            cpu_set_gpio_wakeup(EPD_BUSY, 1, 0);
+            epd_busy_wakeup = 0;
+        }
+        // A phone's NFC field pulls IRQ_N low: wake up and answer it
+        uint8_t nfc_wake = nfc_wakeup_allowed();
+        if (nfc_wake != nfc_wakeup_armed)
+        {
+            cpu_set_gpio_wakeup(NFC_IRQ, 0, nfc_wake);
+            nfc_wakeup_armed = nfc_wake;
+        }
+        if (nfc_wake)
+            bls_pm_setWakeupSource(PM_WAKEUP_PAD);
         blt_pm_proc();
     }
 }

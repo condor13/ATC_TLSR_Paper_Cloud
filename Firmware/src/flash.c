@@ -37,6 +37,8 @@ void reset_settings_to_default(void)
 	settings.measure_interval = 10;
 	settings.temp_offset = 0;
 	settings.temp_alarm_point = 5;
+	settings.nfc_uri_prefix = 0xFF; // no tap URL until the phone app sets one
+	settings.nfc_uri[0] = 0;
 }
 
 void save_settings_to_flash(void)
