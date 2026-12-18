@@ -81,6 +81,8 @@ void pager_dismiss(void)
 
 void pager_ack(void)
 {
+    if (pager.alert && pager.active)
+        pager_dirty = 1; // remove the unread dot from the header
     pager.alert = 0;
 }
 
@@ -123,5 +125,5 @@ void pager_handler(void)
     uint8_t full = pager_want_full || (pager_partial_count >= PAGER_FULL_REFRESH_EVERY);
     pager_want_full = 0;
     pager_partial_count = full ? 0 : pager_partial_count + 1;
-    epd_display_message(pager.title, pager.body, get_time(), full);
+    epd_display_message(pager.title, pager.body, get_time(), pager.alert, full);
 }

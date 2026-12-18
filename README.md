@@ -21,20 +21,34 @@ WebBluetooth Firmware OTA Flashing:
 https://atc1441.github.io/ATC_TLSR_Paper_OTA_writing.html
 
 #### Pager mode (phone -> e-paper, BLE + NFC)
-The firmware can work as a small pager next to your phone: the phone pushes short text
-messages which are drawn on the e-paper (header bar with sender/title and clock, body
-word-wrapped, large font when the text is short).
+The firmware can work as a small pager next to your phone. Two screens, black on white
+in the Inter typeface:
+- **Clock**: date, battery and connection at the top, a large clock, the pager name and
+  temperature at the bottom.
+- **Message**: SENDER and time over a hairline, then the text in the largest of three
+  sizes that fits. A dot before the sender means the alert has not been acknowledged.
 
-Phone side: open `Pager_Web/index.html` over HTTPS (e.g. GitHub Pages) in Chrome on
-Android or desktop (Web Bluetooth; on iOS use the Bluefy browser). Connect, type, send.
-"Live" sends while you type (at most every 1.5 s, e-paper is slow).
+**Android app** (`Pager_Android`, install `Pager_Android/ESL-Pager.apk`, Android 8+):
+mirrors your phone's notifications to the pager, lets you write messages, choose which
+apps are forwarded, and shows a live preview of the e-paper. Allow Bluetooth and
+notification access when asked. *Tap to open this app* stores `eslpager://open` in the
+NFC tag, so tapping the pager opens the app on that pager. Text shared from any app
+("Share" -> Pager) lands in the message field.
+Build it yourself with `cd Pager_Android && ./gradlew assembleRelease` (Android SDK
+required). The APK is signed with a debug key: fine to install, not for a store.
 
-NFC (FM11NC08I, models with "N"): the tag now behaves as an NFC Forum Type 4 tag.
-- Tapping the pager with a phone opens the "tap link" (set it with *Use this page as tap
-  link*). The link gets `#ESL_XXXXXX` appended so the page connects to the right pager.
-- Writing a Text NDEF record to the tag (the page's *Send by NFC tap*, or any NFC writer
-  app) shows it as a message. Writing a URI record sets the tap link.
-- A tap also wakes the device and stops the alert LED.
+**Web page** (`Pager_Web/index.html`, served over HTTPS, Chrome on Android/desktop):
+send messages over Web Bluetooth and Web NFC without installing anything.
+
+NFC (FM11NC08I, models with "N"): the tag behaves as an NFC Forum Type 4 tag.
+- Tapping the pager with a phone opens the "tap link" (set from the app or the web page).
+  The link gets `#ESL_XXXXXX` appended so the phone connects to the right pager.
+- Writing a Text NDEF record to the tag shows it as a message. Writing a URI record sets
+  the tap link.
+- A tap also wakes the device and acknowledges the alert.
+
+Fonts are generated from Inter (SIL OFL 1.1, see `Firmware/tools/OFL-Inter.txt`) with
+`Firmware/tools/ttf2gfx.py`.
 
 BLE protocol, written to the image characteristic `4B646063-6264-F3A7-8941-E65356EA82FE`:
 
@@ -52,9 +66,6 @@ Flags: bit0 = full refresh (otherwise partial, a full refresh is forced every 10
 bit1 = alert (red LED flash every 2 s until acknowledged). Text is printable ASCII only,
 the web page transliterates accents. Set the time with the RxTx characteristic
 (`0xDD` + 32 bit big-endian local time), the web page does this on connect.
-
-Note: mirroring *all* phone notifications needs a native Android app with a notification
-listener that writes opcode 0x16; a web page cannot read notifications.
 
 #### Compiling:
 Python needs to be installed
