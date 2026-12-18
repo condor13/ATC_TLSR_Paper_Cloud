@@ -22,6 +22,11 @@
   #status { font-weight: 600; }
   #log { font: 12px ui-monospace, monospace; color: var(--muted); white-space: pre-wrap; max-height: 140px; overflow: auto; margin: 0; }
   .hint { font-size: .8rem; color: var(--muted); margin-top: 6px; }
+  select { font: inherit; padding: 7px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+  progress { width: 100%; height: 10px; margin-top: 8px; }
+  .v2 { display: none; }
+  body.has-v2 .v2 { display: revert; }
+  body.has-v2 .row.v2 { display: flex; }
 </style>
 </head>
 <body>
@@ -36,6 +41,7 @@
     <button id="scan" title="Tap the pager with your phone to pick it">Pick by NFC tap</button>
   </div>
   <p class="hint" id="target"></p>
+  <p class="hint" id="info"></p>
 </section>
 
 <section>
@@ -49,12 +55,54 @@
     <label class="check"><input type="checkbox" id="full"> Full refresh</label>
     <label class="check"><input type="checkbox" id="live"> Live (send while typing)</label>
   </div>
+  <div class="row v2">
+    <label class="check" for="icon">Icon</label>
+    <select id="icon">
+      <option value="0">None</option><option value="1">Chat</option><option value="2">Mail</option>
+      <option value="5">Event</option><option value="6">Bell</option><option value="7">Alarm</option>
+      <option value="8">Delivery</option><option value="9">Group</option><option value="10">Music</option>
+      <option value="11">Money</option><option value="12">Place</option><option value="13">Warning</option>
+      <option value="15">News</option><option value="16">Video</option><option value="17">Lock</option>
+      <option value="18">Person</option><option value="19">Phone</option>
+    </select>
+  </div>
   <div class="row">
     <button id="send" class="primary" disabled>Send</button>
     <button id="nfcwrite" title="Hold the phone on the pager">Send by NFC tap</button>
     <button id="dismiss" disabled>Back to clock</button>
     <button id="ack" disabled>Stop blinking</button>
   </div>
+</section>
+
+<section class="v2">
+  <h2>Display</h2>
+  <label for="label">Name shown on the clock (the Bluetooth name stays the same)</label>
+  <div class="row" style="margin-top:0">
+    <input id="label" type="text" maxlength="20" placeholder="ESL_XXXXXX" style="flex:1">
+    <button id="savelabel">Save</button>
+  </div>
+  <div class="row">
+    <label class="check"><input type="checkbox" id="inverse"> White on black</label>
+    <label class="check" id="redrow"><input type="checkbox" id="red"> Red accents</label>
+  </div>
+  <div class="row">
+    <label class="check" for="autoclear">Back to clock after</label>
+    <select id="autoclear">
+      <option value="0">Never</option><option value="1">1 min</option><option value="5">5 min</option>
+      <option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option>
+    </select>
+  </div>
+</section>
+
+<section>
+  <h2>Firmware update</h2>
+  <p class="hint" style="margin-top:0">Pick <b>ATC_Paper.bin</b> (in the <b>Firmware</b> folder). The pager checks the whole image before it installs it; if anything goes wrong nothing is changed. Keep this page open and the phone close until it says done.</p>
+  <div class="row">
+    <input id="fwfile" type="file" accept=".bin,application/octet-stream">
+    <button id="flash" disabled>Update firmware</button>
+  </div>
+  <progress id="otaprog" max="1" value="0" hidden></progress>
+  <p class="hint" id="otastatus"></p>
 </section>
 
 <section>
@@ -78,14 +126,20 @@ const EPD_SERVICE = '13187b10-eba9-a3ba-044e-83d3217d9a38';
 const EPD_CHAR    = '4b646063-6264-f3a7-8941-e65356ea82fe';
 const RXTX_SERVICE = 0x1f10;
 const RXTX_CHAR    = 0x1f1f;
+const OTA_SERVICE  = 0x221f;
+const OTA_CHAR     = 0x331f;
 
 // Pager opcodes (see Firmware/src/epd_ble_service.c)
-const OP = { BEGIN: 0x10, APPEND: 0x11, SHOW: 0x12, DISMISS: 0x13, SET_URI: 0x14, ACK: 0x15, MESSAGE: 0x16 };
+const OP = { BEGIN: 0x10, APPEND: 0x11, SHOW: 0x12, DISMISS: 0x13, SET_URI: 0x14, ACK: 0x15, MESSAGE: 0x16,
+             MESSAGE2: 0x17, UNREAD: 0x18, SETTING: 0x19, AMBIENT: 0x1A };
+const SET = { INVERSE: 1, AUTO_CLEAR: 2, LABEL: 3, RED: 4 };
 const FLAG_FULL = 0x01, FLAG_ALERT = 0x02;
 const CHUNK = 18; // safe for the default 23 byte ATT MTU
 
 const $ = id => document.getElementById(id);
-let device = null, epdChar = null, rxtxChar = null;
+let device = null, epdChar = null, rxtxChar = null, otaChar = null;
+let info = null;           // info record of firmware 2.x, null on 1.x
+let updating = false;
 let wantedName = null;     // from "#ESL_XXXXXX" (NFC tap link) or an NFC scan
 let singleWriteOk = true;  // falls back to chunked writes if the MTU is small
 let queue = Promise.resolve();
@@ -96,6 +150,46 @@ function setConnected(on) {
   $('status').textContent = on ? 'connected to ' + device.name : 'not connected';
   for (const id of ['send', 'dismiss', 'ack', 'seturl', 'clearurl', 'disconnect']) $(id).disabled = !on;
   $('connect').disabled = on;
+  if (!on) { info = null; showInfo(); }
+  $('flash').disabled = !on || !$('fwfile').files.length || updating;
+}
+
+// Reading the image characteristic: 32 bytes on firmware 2.x, 1 byte before.
+function parseInfo(v) {
+  if (v.byteLength < 12 || v.getUint8(0) < 2) return null;
+  const label = new TextDecoder().decode(new Uint8Array(v.buffer, v.byteOffset + 12, v.byteLength - 12)).replace(/\0.*$/s, '');
+  return {
+    proto: v.getUint8(0), version: v.getUint8(1) + '.' + v.getUint8(2), model: v.getUint8(3),
+    colors: v.getUint8(4), width: v.getUint16(5, true), height: v.getUint8(7),
+    inverse: !!v.getUint8(8), autoClear: v.getUint8(9), battery: v.getUint8(10), red: !!v.getUint8(11), label
+  };
+}
+
+async function readInfo() {
+  try { info = parseInfo(await epdChar.readValue()); } catch (e) { info = null; }
+  showInfo();
+}
+
+function showInfo() {
+  document.body.classList.toggle('has-v2', !!info);
+  if (!info) {
+    $('info').textContent = epdChar ? 'Firmware 1.x: update it below to get settings, icons and the unread badge.' : '';
+    return;
+  }
+  $('info').textContent = `Firmware ${info.version} · ${info.width}×${info.height}` +
+    (info.colors === 3 ? ' · black/white/red' : '') + ` · battery ${info.battery}%`;
+  $('label').value = info.label;
+  $('inverse').checked = info.inverse;
+  $('red').checked = info.red;
+  $('redrow').style.display = info.colors === 3 ? '' : 'none';
+  const sel = $('autoclear');
+  if (![...sel.options].some(o => +o.value === info.autoClear)) sel.add(new Option(info.autoClear + ' min', info.autoClear));
+  sel.value = info.autoClear;
+}
+
+function setting(key, value) {
+  const v = typeof value === 'number' ? new Uint8Array([value]) : value;
+  const b = new Uint8Array(2 + v.length); b[0] = OP.SETTING; b[1] = key; b.set(v, 2); return b;
 }
 
 function showTarget() {
@@ -114,7 +208,7 @@ const enc = new TextEncoder();
 
 async function connect() {
   const filters = wantedName ? [{ name: wantedName }] : [{ namePrefix: 'ESL_' }];
-  device = await navigator.bluetooth.requestDevice({ filters, optionalServices: [EPD_SERVICE, RXTX_SERVICE] });
+  device = await navigator.bluetooth.requestDevice({ filters, optionalServices: [EPD_SERVICE, RXTX_SERVICE, OTA_SERVICE] });
   device.addEventListener('gattserverdisconnected', onDisconnected);
   await openGatt();
 }
@@ -124,15 +218,19 @@ async function openGatt() {
   const server = await device.gatt.connect();
   epdChar = await (await server.getPrimaryService(EPD_SERVICE)).getCharacteristic(EPD_CHAR);
   rxtxChar = await (await server.getPrimaryService(RXTX_SERVICE)).getCharacteristic(RXTX_CHAR);
+  try { otaChar = await (await server.getPrimaryService(OTA_SERVICE)).getCharacteristic(OTA_CHAR); }
+  catch (e) { otaChar = null; }
   setConnected(true);
   await syncTime();
-  log('connected');
+  await readInfo();
+  log('connected' + (info ? ', firmware ' + info.version : ''));
 }
 
 let userDisconnect = false;
 async function onDisconnected() {
   setConnected(false);
-  epdChar = rxtxChar = null;
+  epdChar = rxtxChar = otaChar = null;
+  if (updating) return; // the update reports its own outcome
   if (userDisconnect) { userDisconnect = false; return; }
   log('connection lost, reconnecting ...');
   for (let i = 0; i < 5 && device && !device.gatt.connected; i++) {
@@ -158,7 +256,14 @@ function packet(op, payload = new Uint8Array()) {
 async function sendMessage(title, body, flags) {
   const t = enc.encode(toAscii(title)).slice(0, 32);
   const m = enc.encode(toAscii(body)).slice(0, 256);
-  if (singleWriteOk && !$('small').checked) {
+  const icon = info ? +$('icon').value : 0;
+  if (info && singleWriteOk && !$('small').checked) {
+    const b = new Uint8Array(6 + t.length + m.length);
+    b.set([OP.MESSAGE2, flags, 0 /* note */, icon, 0 /* no badge */, t.length]); b.set(t, 6); b.set(m, 6 + t.length);
+    try { await write(b); return; }
+    catch (e) { singleWriteOk = false; log('long write refused (' + e.message + '), using chunks'); }
+  }
+  if (!info && singleWriteOk && !$('small').checked) {
     const b = new Uint8Array(3 + t.length + m.length);
     b.set([OP.MESSAGE, flags, t.length]); b.set(t, 3); b.set(m, 3 + t.length);
     try { await write(b); return; }
@@ -166,7 +271,112 @@ async function sendMessage(title, body, flags) {
   }
   await write(packet(OP.BEGIN, t.slice(0, CHUNK)));
   for (let i = 0; i < m.length; i += CHUNK) await write(packet(OP.APPEND, m.slice(i, i + CHUNK)));
-  await write(packet(OP.SHOW, new Uint8Array([flags])));
+  await write(packet(OP.SHOW, new Uint8Array(info ? [flags, 0, icon, 0] : [flags])));
+}
+
+// ---- firmware update (Firmware/src/ota.c) --------------------------------
+// The image goes to the second flash bank page by page. The pager sums the
+// whole bank; only when that equals the sum computed here is the install
+// command sent, so a broken transfer never replaces the running firmware.
+const OTA_BANK = 0x20000, OTA_BANK_SIZE = 0x20000, OTA_MAX_IMAGE = 0x1FF00;
+
+function isFirmwareImage(b) {
+  return b.length >= 1024 && b.length <= OTA_MAX_IMAGE &&
+    b[8] === 0x4B && b[9] === 0x4E && b[10] === 0x4C && b[11] === 0x54; // "KNLT"
+}
+
+function otaSum(b) {
+  let s = 0;
+  for (let i = 0; i < b.length; i++) s += b[i];
+  s += 0xFF * (OTA_BANK_SIZE - b.length); // erased flash
+  return s & 0xFFFF;
+}
+
+function otaAddr(cmd, addr) { return new Uint8Array([cmd, addr >>> 24, (addr >>> 16) & 0xff, (addr >>> 8) & 0xff, addr & 0xff]); }
+
+function otaProgress(text, frac) {
+  $('otastatus').textContent = text;
+  $('otaprog').hidden = frac == null;
+  if (frac != null) $('otaprog').value = frac;
+}
+
+async function updateFirmware(image) {
+  if (!isFirmwareImage(image)) throw new Error('that file is not a pager firmware image');
+  if (!otaChar) throw new Error('this pager has no update service');
+  const notes = [];
+  let wake = null;
+  const onNote = e => { notes.push(new Uint8Array(e.target.value.buffer.slice(0))); if (wake) wake(); };
+  const note = async (ms = 5000) => {
+    const end = Date.now() + ms;
+    while (!notes.length) {
+      const left = end - Date.now();
+      if (left <= 0) throw new Error('the pager stopped answering');
+      await new Promise(r => { wake = r; setTimeout(r, left); });
+      wake = null;
+    }
+    return notes.shift();
+  };
+  const send = b => otaChar.writeValueWithResponse(b);
+
+  updating = true; setConnected(true);
+  otaChar.addEventListener('characteristicvaluechanged', onNote);
+  try {
+    await otaChar.startNotifications();
+    // 1. erase the whole bank (the check sums all of it)
+    for (let s = 0; s < OTA_BANK_SIZE / 0x1000; s++) {
+      otaProgress('Erasing ...', s / 32 * 0.1);
+      await send(otaAddr(1, OTA_BANK + s * 0x1000));
+      if ((await note())[0] !== 1) throw new Error('unexpected answer while erasing');
+    }
+    // 2. 256 byte pages: fill the pager's buffer, then write it to flash.
+    //    Big chunks need a larger MTU; drop to small ones if a write is refused.
+    let chunk = $('small').checked ? 16 : 128;
+    const pages = Math.ceil(image.length / 256);
+    const started = Date.now();
+    for (let p = 0; p < pages; p++) {
+      const left = p ? Math.round((Date.now() - started) / p * (pages - p) / 1000) : null;
+      otaProgress('Writing ' + Math.round(p / pages * 100) + '%' + (left != null ? ', about ' + (left > 90 ? Math.round(left / 60) + ' min' : left + ' s') + ' left' : ''),
+        0.1 + 0.85 * p / pages);
+      const page = image.subarray(p * 256, Math.min(image.length, p * 256 + 256));
+      for (let o = 0; o < page.length;) {
+        const n = Math.min(chunk, page.length - o);
+        const b = new Uint8Array(1 + n); b[0] = 3; b.set(page.subarray(o, o + n), 1);
+        try { await send(b); o += n; }
+        catch (e) {
+          if (chunk === 16) throw e;
+          chunk = 16; o = 0;
+          log('large writes refused, using small ones');
+          await send(otaAddr(1, 0)); await note(); // address outside the bank: only clears the buffer
+        }
+      }
+      await send(otaAddr(2, OTA_BANK + p * 0x100));
+    }
+    // 3. verify
+    otaProgress('Verifying ...', 0.96);
+    const sum = otaSum(image);
+    await send(new Uint8Array([3, 0, 0, 0, 0, 0, sum >> 8, sum & 0xff]));
+    await send(otaAddr(5, 0));
+    const staged = await note();
+    if (staged.length < 7 || staged[5] !== sum >> 8 || staged[6] !== (sum & 0xff)) throw new Error('verify failed');
+    await send(new Uint8Array([6]));
+    const got = await note(15000);
+    if (got.length < 3 || got[0] !== 7) throw new Error('unexpected checksum answer');
+    const theirs = (got[1] << 8) | got[2];
+    if (theirs !== sum) throw new Error(`checksum mismatch (${theirs.toString(16)}, expected ${sum.toString(16)}). Nothing was installed`);
+    // 4. install: the pager copies the bank over its firmware and restarts
+    otaProgress('Installing ...', 0.98);
+    userDisconnect = true;
+    await send(new Uint8Array([7, 0xC0, 0x01, 0xCE, 0xED])).catch(() => {});
+    otaProgress('Done. The pager restarts, this takes a few seconds. Then press Connect.', 1);
+    log('firmware installed');
+  } catch (e) {
+    otaProgress('Stopped: ' + e.message + '. The pager still runs its old firmware.', null);
+    throw e;
+  } finally {
+    otaChar && otaChar.removeEventListener('characteristicvaluechanged', onNote);
+    updating = false;
+    if (device && device.gatt.connected) setConnected(true); else setConnected(false);
+  }
 }
 
 function flags() { return ($('alert').checked ? FLAG_ALERT : 0) | ($('full').checked ? FLAG_FULL : 0); }
@@ -232,6 +442,20 @@ $('seturl').onclick = () => enqueue(async () => {
   await write(uriPacket(url)); log('tap link set to ' + url);
 });
 $('clearurl').onclick = () => enqueue(() => write(new Uint8Array([OP.SET_URI, 0xFF])).then(() => log('tap link removed')));
+$('savelabel').onclick = () => enqueue(async () => {
+  await write(setting(SET.LABEL, enc.encode(toAscii($('label').value).slice(0, 20))));
+  log('name saved'); await readInfo();
+});
+$('inverse').onchange = () => enqueue(() => write(setting(SET.INVERSE, $('inverse').checked ? 1 : 0)));
+$('red').onchange = () => enqueue(() => write(setting(SET.RED, $('red').checked ? 1 : 0)));
+$('autoclear').onchange = () => enqueue(() => write(setting(SET.AUTO_CLEAR, +$('autoclear').value)));
+$('fwfile').onchange = () => { $('flash').disabled = !epdChar || !$('fwfile').files.length || updating; otaProgress('', null); };
+$('flash').onclick = () => enqueue(async () => {
+  const image = new Uint8Array(await $('fwfile').files[0].arrayBuffer());
+  if (!isFirmwareImage(image)) { otaProgress('That file is not a pager firmware image.', null); return; }
+  if (!confirm('Install ' + $('fwfile').files[0].name + ' (' + image.length + ' bytes) on ' + device.name + '?')) return;
+  await updateFirmware(image);
+});
 $('title').oninput = onType;
 $('body').oninput = onType;
 

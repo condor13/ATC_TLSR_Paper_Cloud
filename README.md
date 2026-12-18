@@ -21,24 +21,44 @@ WebBluetooth Firmware OTA Flashing:
 https://atc1441.github.io/ATC_TLSR_Paper_OTA_writing.html
 
 #### Pager mode (phone -> e-paper, BLE + NFC)
-The firmware can work as a small pager next to your phone. Two screens, black on white
-in the Inter typeface:
-- **Clock**: date, battery and connection at the top, a large clock, the pager name and
-  temperature at the bottom.
-- **Message**: SENDER and time over a hairline, then the text in the largest of three
-  sizes that fits. A dot before the sender means the alert has not been acknowledged.
+The firmware can work as a small pager next to your phone. Two screens in the Inter
+typeface, black on white or white on black (*inverse*):
+- **Clock**: date, battery and connection at the top, a large clock, then the pager's
+  name (a label you choose; the Bluetooth name stays `ESL_XXXXXX`), the number of unread
+  notifications, and, when the app sends them, the next calendar event, the weather and
+  the phone's battery.
+- **Message**: an icon, SENDER and time over a hairline, then the text in the largest
+  size that fits. `+3` means three more notifications are waiting. Incoming and missed
+  calls get their own large layout. A dot before the sender means the alert has not
+  been acknowledged.
+- The pager can go back to the clock by itself after 1-60 minutes (never during a
+  ringing call). A low pager battery shows on the screen and as a phone notification.
+- On black/white/red panels the accents (badge, missed calls, alerts, low battery) are
+  red; this can be switched off.
 
 **Android app** (`Pager_Android`, install `Pager_Android/ESL-Pager.apk`, Android 8+):
-mirrors your phone's notifications to the pager, lets you write messages, choose which
-apps are forwarded, and shows a live preview of the e-paper. Allow Bluetooth and
-notification access when asked. *Tap to open this app* stores `eslpager://open` in the
-NFC tag, so tapping the pager opens the app on that pager. Text shared from any app
-("Share" -> Pager) lands in the message field.
+mirrors your phone's notifications and calls to one or several pagers, lets you write
+messages, choose which apps are forwarded, set each pager's name, inverse, red accents
+and auto return, and shows a live preview of the e-paper. The clock-screen extras are
+optional: calendar (reads your next event on the phone), weather (sends your approximate
+location, rounded to about 1 km, to open-meteo.com at most every 30 minutes) and phone
+battery. Firmware updates: the app carries the current firmware and offers it when a
+pager runs an older one; any `.bin` can also be installed from a file.
+*Tap to open this app* stores `eslpager://open` in the NFC tag, so tapping the pager
+opens the app on that pager. Text shared from any app ("Share" -> Pager) lands in the
+message field.
 Build it yourself with `cd Pager_Android && ./gradlew assembleRelease` (Android SDK
-required). The APK is signed with a debug key: fine to install, not for a store.
+required; this also copies `Firmware/ATC_Paper.bin` into the app). The APK is signed with
+a debug key: fine to install, not for a store.
 
 **Web page** (`Pager_Web/index.html`, served over HTTPS, Chrome on Android/desktop):
-send messages over Web Bluetooth and Web NFC without installing anything.
+send messages over Web Bluetooth and Web NFC without installing anything, change the
+display settings, and update the firmware from a `.bin` file.
+
+Firmware updates (app and web page) write the image to the second flash bank, let the
+pager sum the whole bank and only send the install command when that matches, so an
+interrupted or corrupted transfer leaves the old firmware running. Images must contain
+`KNLT` at offset 8 and be at most 0x1FF00 bytes.
 
 NFC (FM11NC08I, models with "N"): the tag behaves as an NFC Forum Type 4 tag.
 - Tapping the pager with a phone opens the "tap link" (set from the app or the web page).
@@ -48,24 +68,40 @@ NFC (FM11NC08I, models with "N"): the tag behaves as an NFC Forum Type 4 tag.
 - A tap also wakes the device and acknowledges the alert.
 
 Fonts are generated from Inter (SIL OFL 1.1, see `Firmware/tools/OFL-Inter.txt`) with
-`Firmware/tools/ttf2gfx.py`.
+`Firmware/tools/ttf2gfx.py`. Icons come from Material Icons (Apache 2.0, see
+`Firmware/tools/LICENSE-MaterialIcons.txt`).
 
 BLE protocol, written to the image characteristic `4B646063-6264-F3A7-8941-E65356EA82FE`:
 
 Opcode | Payload | Meaning
 :-----:|---------|--------
+0x17 | flags, kind, icon, unread, title_len, title, body | whole message in one write (firmware 2.x)
 0x16 | flags, title_len, title, body | whole message in one write
 0x10 | title | start a message (clears body)
 0x11 | text | append to body (chunked writes for small MTU)
-0x12 | flags | show the message
+0x12 | flags [, kind, icon, unread] | show the message
 0x13 | - | dismiss, back to the clock screen
 0x14 | uri_prefix, uri | NFC tap link (NDEF URI code, 0x04 = https://, max 63 bytes; 0xFF clears). Sent in one write, needs MTU > 65
 0x15 | - | acknowledge alert
+0x18 | unread | update the unread badge
+0x19 | key, value | setting, saved in flash: 1 inverse (0/1), 2 auto return (minutes, 0 = never), 3 label (text, empty = `ESL_XXXXXX`, max 20), 4 red accents (0/1)
+0x1A | phone_batt, weather_icon, temp, event | clock extras: phone battery % (0xFF unknown), weather icon (0 none), temperature in °C (int8, -128 unknown), next event text
 
 Flags: bit0 = full refresh (otherwise partial, a full refresh is forced every 10 messages),
-bit1 = alert (red LED flash every 2 s until acknowledged). Text is printable ASCII only,
-the web page transliterates accents. Set the time with the RxTx characteristic
-(`0xDD` + 32 bit big-endian local time), the web page does this on connect.
+bit1 = alert (red LED flash every 2 s, every 1 s for calls, until acknowledged).
+Kind: 0 notification, 1 incoming call, 2 missed call. `unread` counts the message itself.
+Icons: 1 chat, 2 mail, 3 call, 4 missed call, 5 event, 6 bell, 7 alarm, 8 delivery,
+9 group, 10 music, 11 money, 12 place, 13 warning, 14 battery, 15 news, 16 video, 17 lock,
+18 person, 19 phone; weather 20 sun, 21 partly cloudy, 22 cloud, 23 rain, 24 snow,
+25 storm, 26 fog.
+Text is printable ASCII only, the app and web page transliterate accents. Set the time
+with the RxTx characteristic (`0xDD` + 32 bit big-endian local time); the app and web
+page do this on connect.
+
+Reading the image characteristic returns 32 bytes on firmware 2.x (one byte before):
+protocol version (2), firmware major, minor, display model, colours (2 or 3), width
+(16 bit little-endian), height, inverse, auto return minutes, battery %, red accents,
+then the label (20 bytes, zero padded).
 
 #### Compiling:
 Python needs to be installed
