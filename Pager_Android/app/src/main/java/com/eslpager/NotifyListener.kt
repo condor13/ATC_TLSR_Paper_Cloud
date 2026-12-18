@@ -1,57 +1,97 @@
 package com.eslpager
 
 import android.app.Notification
-import android.content.pm.PackageManager
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * Mirrors phone notifications to the pager. Android keeps this service bound
- * while notification access is granted, which also keeps the BLE link alive.
+ * Mirrors phone notifications and calls to the pagers. Android keeps this
+ * service bound while notification access is granted, which also keeps the
+ * BLE links alive.
  */
 class NotifyListener : NotificationListenerService() {
     private val app get() = PagerApp.instance
-    private var lastKey: String? = null
     private var lastContent: String? = null
     private var lastSentMs = 0L
 
     override fun onListenerConnected() {
-        app.link.connect()
+        app.pagers.connectAll()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val s = app.prefs.value
-        if (!s.forward || !shouldForward(sbn)) return
+        if (!s.forward || sbn.packageName == packageName) return
+        val n = sbn.notification
 
-        val pkg = sbn.packageName
-        if (pkg !in s.seenApps) app.prefs.update { it.copy(seenApps = it.seenApps + pkg) }
-        if (pkg in s.mutedApps) return
+        val message: Message = when (n.category) {
+            Notification.CATEGORY_CALL -> {
+                if (!s.calls) return
+                if (!isRinging(n)) { // answered: the call screen can go
+                    apply(app.inbox.remove(sbn.key, true))
+                    return
+                }
+                val (caller, detail) = textOf(n)
+                Message(caller.ifEmpty { "Unknown" }, detail, Protocol.KIND_CALL, Icons.CALL)
+            }
+            CATEGORY_MISSED_CALL -> {
+                if (!s.calls) return
+                val (caller, _) = textOf(n)
+                val at = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(sbn.postTime))
+                Message(caller.ifEmpty { "Unknown" }, "at $at", Protocol.KIND_MISSED, Icons.MISSED)
+            }
+            else -> {
+                if (!shouldForward(sbn)) return
+                val pkg = sbn.packageName
+                if (pkg !in s.seenApps) app.prefs.update { it.copy(seenApps = it.seenApps + pkg) }
+                if (pkg in s.mutedApps) return
+                val (title, body) = extract(sbn) ?: return
+                Message(title, body, Protocol.KIND_NOTE, AppIcons.forNotification(pkg, n.category))
+            }
+        }
 
-        val (title, body) = extract(sbn) ?: return
-        val content = "$pkg|$title|$body"
+        val content = "${sbn.key}|${message.title}|${message.body}"
         val now = System.currentTimeMillis()
         // Apps re-post the same notification often (updates, re-sorting): skip repeats
         if (content == lastContent && now - lastSentMs < 60_000) return
         lastContent = content
         lastSentMs = now
-        lastKey = sbn.key
 
-        app.link.sendMessage(title, body, if (s.alert) Protocol.FLAG_ALERT else 0)
+        apply(app.inbox.post(Inbox.Item(sbn.key, message, s.alert)))
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        // Read/dismissed on the phone: no need to keep it on the pager
-        if (app.prefs.value.clearOnDismiss && sbn.key == lastKey) {
-            lastKey = null
-            lastContent = null
-            app.link.dismiss()
+        if (sbn.key == lastContent?.substringBefore('|')) lastContent = null
+        apply(app.inbox.remove(sbn.key, app.prefs.value.clearOnDismiss))
+    }
+
+    private fun apply(a: Inbox.Action) {
+        when (a) {
+            is Inbox.Action.Show -> app.pagers.show(a.message, a.flags)
+            is Inbox.Action.Unread -> app.pagers.unread(a.count)
+            is Inbox.Action.Clock -> app.pagers.clock(a.unread)
+            Inbox.Action.None -> Unit
         }
+    }
+
+    /** Ringing, as opposed to a call in progress. */
+    private fun isRinging(n: Notification): Boolean {
+        val type = n.extras.getInt(EXTRA_CALL_TYPE, 0)
+        return if (type != 0) type == CALL_TYPE_INCOMING else n.fullScreenIntent != null
+    }
+
+    private fun textOf(n: Notification): Pair<String, String> {
+        val ex = n.extras
+        val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val text = ex.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        return title to text
     }
 
     private fun shouldForward(sbn: StatusBarNotification): Boolean {
         val n = sbn.notification
-        if (sbn.packageName == packageName) return false
         if (sbn.isOngoing || !sbn.isClearable) return false
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
         if (n.category in setOf(
@@ -60,14 +100,14 @@ class NotifyListener : NotificationListenerService() {
             )
         ) return false
         // Silent updates of something already shown
-        if (n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0 && sbn.key == lastKey) return false
+        if (n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0 && sbn.key == app.inbox.shownKey) return false
         return true
     }
 
     /** Sender/title and the most useful text of a notification. */
     private fun extract(sbn: StatusBarNotification): Pair<String, String>? {
         val ex = sbn.notification.extras
-        val appName = appLabel(sbn.packageName)
+        val appName = AppLabels.get(this, sbn.packageName)
         var title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         var body = (ex.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(Notification.EXTRA_TEXT))
             ?.toString()?.trim().orEmpty()
@@ -97,5 +137,10 @@ class NotifyListener : NotificationListenerService() {
         return title to body
     }
 
-    private fun appLabel(pkg: String): String = AppLabels.get(this, pkg)
+    private companion object {
+        // Notification.CATEGORY_MISSED_CALL and the CallStyle extras are API 31; the values are stable
+        const val CATEGORY_MISSED_CALL = "missed_call"
+        const val EXTRA_CALL_TYPE = "android.callType"
+        const val CALL_TYPE_INCOMING = 1
+    }
 }

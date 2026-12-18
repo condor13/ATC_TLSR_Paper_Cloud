@@ -19,8 +19,12 @@ val Inter = FontFamily(
     Font(R.font.inter_semibold, FontWeight.SemiBold),
 )
 
+/** The pager's icon font (Material Icons subset), see [Icons.glyph]. */
+val PagerIcons = FontFamily(Font(R.font.pager_icons))
+
 /** Paper and ink: the app looks like the e-paper it drives. */
 object Ink {
+    val red = Color(0xFFC4302B) // third colour of BWR panels
     val paperLight = Color(0xFFF7F6F2)
     val inkLight = Color(0xFF111111)
     val paperDark = Color(0xFF111111)

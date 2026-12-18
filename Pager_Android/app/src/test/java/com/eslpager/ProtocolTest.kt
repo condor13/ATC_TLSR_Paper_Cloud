@@ -52,4 +52,74 @@ class ProtocolTest {
         val v = p.drop(1).fold(0L) { acc, b -> (acc shl 8) or (b.toLong() and 0xff) }
         assertEquals(java.util.TimeZone.getDefault().getOffset(0L) / 1000L, v)
     }
+
+    @Test
+    fun messageV2() {
+        val m = Message("Mom", "Hi", Protocol.KIND_MISSED, Icons.MISSED, unread = 3)
+        val p = Protocol.message(m, Protocol.FLAG_ALERT, maxWrite = 244, v2 = true)
+        assertEquals(1, p.size)
+        assertArrayEquals(bytes(0x17, 0x02, 2, 4, 3, 3) + "MomHi".toByteArray(), p[0])
+        // chunked: 0x12 carries kind, icon, unread
+        val c = Protocol.message(m.copy(body = "y".repeat(60)), 0, maxWrite = 20, v2 = true)
+        assertArrayEquals(bytes(0x12, 0x00, 2, 4, 3), c.last())
+    }
+
+    @Test
+    fun settingsAndExtras() {
+        assertArrayEquals(bytes(0x19, 1, 1), Protocol.setting(Protocol.SET_INVERSE, 1))
+        assertArrayEquals(bytes(0x19, 2, 15), Protocol.setting(Protocol.SET_AUTO_CLEAR, 15))
+        assertArrayEquals(bytes(0x19, 3) + "Kitchen".toByteArray(), Protocol.label("Kitchen"))
+        assertArrayEquals(bytes(0x18, 5), Protocol.unread(5))
+        assertArrayEquals(
+            bytes(0x1A, 82, Icons.RAIN, -3) + "14:30 Standup".toByteArray(),
+            Protocol.ambient(Ambient(82, Weather(Icons.RAIN, -3), "14:30 Standup")),
+        )
+        assertArrayEquals(bytes(0x1A, 0xFF, 0, -128), Protocol.ambient(Ambient()))
+    }
+
+    @Test
+    fun infoRecord() {
+        val v = bytes(2, 2, 0, 2, 3, 250, 0, 122, 1, 5, 64, 1) + "Kitchen".toByteArray() + ByteArray(13)
+        val i = Protocol.parseInfo(v)!!
+        assertEquals(PagerInfo(2, 2, 0, 2, 3, 250, 122, true, 5, 64, true, "Kitchen"), i)
+        assertEquals("2.0", i.version)
+        assertEquals(null, Protocol.parseInfo(bytes(0))) // firmware 1.x
+    }
+
+    @Test
+    fun otaChecksumAndCommands() {
+        val img = ByteArray(2048) { (it % 7).toByte() }.also { "KNLT".toByteArray().copyInto(it, 8) }
+        assert(Protocol.isFirmwareImage(img))
+        assert(!Protocol.isFirmwareImage(ByteArray(2048)))
+        var s = 0L
+        img.forEach { s += it.toInt() and 0xff }
+        s += 0xFFL * (0x20000 - img.size)
+        assertEquals((s and 0xFFFF).toInt(), Protocol.otaSum(img))
+        assertArrayEquals(bytes(1, 0, 2, 0x10, 0), Protocol.otaErase(1))
+        assertArrayEquals(bytes(2, 0, 2, 0x01, 0), Protocol.otaWritePage(1))
+        assertArrayEquals(bytes(3, 0, 0, 0, 0, 0, 0x12, 0x34), Protocol.otaStageSum(0x1234))
+        assertArrayEquals(bytes(5, 0, 0, 0, 0), Protocol.otaLoadStaged())
+        assertArrayEquals(bytes(7, 0xC0, 0x01, 0xCE, 0xED), Protocol.otaFlash())
+    }
+
+    @Test
+    fun bundledFirmwareIsValid() {
+        val f = java.io.File("../../Firmware/ATC_Paper.bin").takeIf { it.exists() } ?: java.io.File("../Firmware/ATC_Paper.bin")
+        if (f.exists()) assert(Protocol.isFirmwareImage(f.readBytes()))
+    }
+
+    @Test
+    fun weather() {
+        assertEquals(Weather(Icons.RAIN, 12), AmbientSource.parseWeather("""{"current":{"temperature_2m":11.6,"weather_code":61}}"""))
+        assertEquals(Icons.SUN, Icons.forWeatherCode(0))
+        assertEquals(Icons.STORM, Icons.forWeatherCode(95))
+        assertEquals("e0b7", Icons.glyph(Icons.CHAT).codePointAt(0).toString(16))
+    }
+
+    @Test
+    fun versions() {
+        assert(newer("2.0", "1.x"))
+        assert(newer("2.1", "2.0"))
+        assert(!newer("2.0", "2.0"))
+    }
 }

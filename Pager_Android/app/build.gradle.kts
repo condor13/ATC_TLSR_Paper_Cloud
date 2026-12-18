@@ -13,8 +13,9 @@ android {
         applicationId = "com.eslpager"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "2.0"
+        buildConfigField("String", "FIRMWARE_VERSION", "\"${firmwareVersion()}\"")
     }
 
     buildTypes {
@@ -39,8 +40,25 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/firmware"))
 }
+
+// The pager firmware ships inside the app for updates over Bluetooth.
+fun firmwareDir(): File = rootProject.file("../Firmware")
+
+fun firmwareVersion(): String {
+    val h = File(firmwareDir(), "src/pager.h").takeIf { it.exists() }?.readText() ?: return "0.0"
+    fun def(n: String) = Regex("#define $n (\\d+)").find(h)?.groupValues?.get(1) ?: "0"
+    return "${def("PAGER_FW_MAJOR")}.${def("PAGER_FW_MINOR")}"
+}
+
+val copyFirmware by tasks.registering(Copy::class) {
+    from(File(firmwareDir(), "ATC_Paper.bin"))
+    into(layout.buildDirectory.dir("generated/firmware"))
+}
+tasks.named("preBuild") { dependsOn(copyFirmware) }
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))

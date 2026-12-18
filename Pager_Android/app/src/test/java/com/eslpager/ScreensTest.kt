@@ -16,12 +16,16 @@ class ScreensTest {
 
     private val now = 1797341820000L - 3600_000L // 13:37 local in the test TZ
     private val settings = Settings(
-        deviceAddress = "AA:BB", deviceName = "ESL_AB1C23",
+        pagers = listOf(PagerConfig("AA:BB", "ESL_AB1C23"), PagerConfig("CC:DD", "ESL_09F311")),
         seenApps = setOf("com.whatsapp", "com.google.android.gm", "com.android.calendar"),
         mutedApps = setOf("com.google.android.gm"),
     )
     private val labels = listOf("com.android.calendar" to "Calendar", "com.google.android.gm" to "Gmail", "com.whatsapp" to "WhatsApp")
-    private val link = LinkState("AA:BB", "ESL_AB1C23", LinkState.Status.Connected, 82)
+    private val ambient = Ambient(82, Weather(Icons.PARTLY, 12), "14:30 Design review")
+    private fun info(label: String, colors: Int = 2, inverse: Boolean = false) =
+        PagerInfo(2, 2, 0, if (colors == 3) 2 else 1, colors, 250, 122, inverse, 5, 74, true, label)
+    private val kitchen = LinkState("AA:BB", "ESL_AB1C23", LinkState.Status.Connected, 74, info("Kitchen", colors = 3), true)
+    private val desk = LinkState("CC:DD", "ESL_09F311", LinkState.Status.Connected, 18, info("Desk", inverse = true), true)
 
     private fun shot(dark: Boolean = false, content: @Composable () -> Unit) {
         if (dark) paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_6.copy(nightMode = NightMode.NIGHT))
@@ -30,18 +34,17 @@ class ScreensTest {
         }
     }
 
-    @Test
-    fun home() = shot {
-        HomeScreen(HomeModel(settings, link, Shown("Mom", "On my way!", now), true, labels, now), object : HomeActions {})
-    }
+    private fun home(pagers: List<PagerModel>, access: Boolean = true, unread: Int = 3) =
+        HomeModel(settings, pagers, ambient, unread, access, labels, now)
 
     @Test
-    fun homeLongMessage() = shot {
+    fun home() = shot {
         HomeScreen(
-            HomeModel(
-                settings, link,
-                Shown("Alex - Weekend", "Are we still meeting tomorrow at the station? I can bring the cable you asked for.", now),
-                false, labels, now,
+            home(
+                listOf(
+                    PagerModel(kitchen, Shown(Message("Mom", "at 13:02", Protocol.KIND_MISSED, Icons.MISSED, 3), now), true),
+                    PagerModel(desk, Shown(Message("Alex - Weekend", "Are we still meeting tomorrow at the station?", icon = Icons.CHAT, unread = 3), now), true),
+                )
             ),
             object : HomeActions {},
         )
@@ -49,16 +52,24 @@ class ScreensTest {
 
     @Test
     fun homeIdleDark() = shot(dark = true) {
-        HomeScreen(
-            HomeModel(settings, link.copy(status = LinkState.Status.Disconnected, battery = null), null, true, labels, now),
-            object : HomeActions {},
-        )
+        HomeScreen(home(listOf(PagerModel(kitchen.copy(info = info("Kitchen")), null, true)), access = false, unread = 2), object : HomeActions {})
+    }
+
+    @Test
+    fun pagerSettings() = shot {
+        PagerScreen(PagerModel(kitchen, Shown(Message("Mom", "+49 170 1234567", Protocol.KIND_CALL, Icons.CALL), now), true), now, ambient, 1, "2.0", object : PagerActions {})
+    }
+
+    @Test
+    fun pagerOldFirmwareUpdating() = shot {
+        val old = LinkState("CC:DD", "ESL_09F311", LinkState.Status.Connected, 64, null, true)
+        PagerScreen(PagerModel(old, null, true, OtaState("Writing", 0.42f)), now, Ambient(), 0, "2.0", object : PagerActions {})
     }
 
     @Test
     fun pick() = shot {
         PickScreen(
-            true, listOf(Found("1", "ESL_AB1C23", -52), Found("2", "ESL_09F311", -78)), true, {}, {}, {}, null,
+            true, listOf(Found("1", "ESL_AB1C23", -52), Found("2", "ESL_09F311", -78)), true, emptySet(), {}, {}, {}, null,
         )
     }
 }

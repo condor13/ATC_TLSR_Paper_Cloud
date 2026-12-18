@@ -1,0 +1,200 @@
+package com.eslpager
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+
+interface PagerActions {
+    fun back() {}
+    fun setLabel(text: String) {}
+    fun setMirror(on: Boolean) {}
+    fun setInverse(on: Boolean) {}
+    fun setRedAccents(on: Boolean) {}
+    fun setAutoClear(minutes: Int) {}
+    fun setTapLink(onDone: (Boolean) -> Unit) {}
+    fun updateFirmware() {}
+    fun updateFromFile() {}
+    fun closeUpdate() {}
+    fun forget() {}
+}
+
+/** Settings of one pager. Most of them are stored on the pager itself. */
+@Composable
+fun PagerScreen(p: PagerModel, nowMs: Long, ambient: Ambient, unread: Int, bundledFirmware: String, a: PagerActions) {
+    val link = p.link
+    val info = link.info
+    val v2 = link.v2 && info != null
+    val canSet = v2 && link.connected
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)
+    ) {
+        Spacer(Modifier.height(20.dp))
+        TextAction("Back") { a.back() }
+        Spacer(Modifier.height(16.dp))
+        Text(link.title, style = MaterialTheme.typography.displaySmall)
+        Spacer(Modifier.height(6.dp))
+        PagerStatus(link)
+        Spacer(Modifier.height(24.dp))
+        PaperPreview(p.shown, nowMs, PaperLook(link), if (v2) ambient else Ambient(), if (v2) unread else 0)
+        Spacer(Modifier.height(32.dp))
+
+        if (link.infoRead && !v2) {
+            Text(
+                "This pager runs firmware 1.x. Update it below to get calls, icons, the unread count, " +
+                    "inverse colours, a name of your own and the clock screen extras.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(24.dp))
+        }
+
+        SectionLabel("Name on the clock screen")
+        var label by remember(info?.label) { mutableStateOf(info?.label.orEmpty()) }
+        UnderlineField(label, { label = it.take(Protocol.LABEL_MAX) }, link.name, singleLine = true)
+        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Bluetooth name stays ${link.name}", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+            )
+            TextAction("Save", canSet && label != info?.label.orEmpty()) { a.setLabel(label) }
+        }
+
+        Spacer(Modifier.height(28.dp))
+        SectionLabel("Display")
+        ToggleRow("Mirror notifications here", null, p.mirror, true, a::setMirror)
+        ToggleRow("Inverse colours", "White on black", info?.inverse == true, canSet, a::setInverse)
+        if (info?.colors == 3) {
+            ToggleRow("Red accents", "Badges, alerts and missed calls in red", info.redAccents, canSet, a::setRedAccents)
+        }
+        Spacer(Modifier.height(16.dp))
+        Text("Back to the clock after", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0 to "Never", 1 to "1 min", 5 to "5", 15 to "15", 30 to "30", 60 to "60").forEach { (min, text) ->
+                Chip(text, info?.autoClearMin == min, canSet) { a.setAutoClear(min) }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Divider()
+
+        Spacer(Modifier.height(28.dp))
+        SectionLabel("NFC")
+        var tapMsg by remember { mutableStateOf<String?>(null) }
+        NavRow("Tap to open this app", tapMsg ?: "Set", link.connected) {
+            a.setTapLink { ok -> tapMsg = if (ok) "Done" else "Failed" }
+        }
+        Text(
+            "Stores a link in the pager's NFC tag. Tapping it with your phone then opens Pager.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+
+        Spacer(Modifier.height(28.dp))
+        SectionLabel("Firmware")
+        val ota = p.ota
+        if (ota != null) {
+            OtaProgress(ota, a)
+        } else {
+            val current = link.firmware
+            val newer = current != null && newer(bundledFirmware, current)
+            NavRow(
+                when {
+                    current == null -> "Version unknown"
+                    newer -> "Version $current, $bundledFirmware available"
+                    else -> "Version $current, up to date"
+                },
+                if (newer) "Update" else "Reinstall",
+                link.connected,
+            ) { a.updateFirmware() }
+            NavRow("Install from a file", "Choose", link.connected) { a.updateFromFile() }
+            Text(
+                "The pager stores the new firmware next to the running one and only switches when " +
+                    "its checksum matches. Keep the phone close; it takes about a minute.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+
+        Spacer(Modifier.height(40.dp))
+        TextAction("Forget this pager") { a.forget() }
+        Spacer(Modifier.height(56.dp))
+    }
+}
+
+@Composable
+private fun OtaProgress(ota: OtaState, a: PagerActions) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Text(ota.error ?: ota.step, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(12.dp))
+        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant)) {
+            Box(Modifier.fillMaxWidth(ota.progress.coerceIn(0f, 1f)).fillMaxHeight().background(MaterialTheme.colorScheme.onBackground))
+        }
+        if (ota.done) {
+            Spacer(Modifier.height(12.dp))
+            TextAction("OK") { a.closeUpdate() }
+        } else {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Keep the app open and the phone near the pager.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Chip(text: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onBackground
+    Box(
+        Modifier.clip(CircleShape)
+            .then(if (selected) Modifier.background(ink) else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text, style = MaterialTheme.typography.labelLarge,
+            color = when {
+                selected -> MaterialTheme.colorScheme.background
+                enabled -> ink
+                else -> MaterialTheme.colorScheme.outlineVariant
+            },
+        )
+    }
+}
+
+/** "2.1" > "2.0" > "1.x" */
+internal fun newer(a: String, b: String): Boolean {
+    fun parts(v: String) = v.split('.').map { it.toIntOrNull() ?: 0 }
+    val x = parts(a)
+    val y = parts(b)
+    for (i in 0 until maxOf(x.size, y.size)) {
+        val d = x.getOrElse(i) { 0 } - y.getOrElse(i) { 0 }
+        if (d != 0) return d > 0
+    }
+    return false
+}
