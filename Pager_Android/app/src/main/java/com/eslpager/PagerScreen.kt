@@ -38,6 +38,7 @@ interface PagerActions {
     fun setRedAccents(on: Boolean) {}
     fun setAutoClear(minutes: Int) {}
     fun setBatteryType(type: Int) {}
+    fun setPetDelay(minutes: Int) {}
     fun setTapLink(onDone: (Boolean) -> Unit) {}
     fun updateFirmware() {}
     fun updateFromFile() {}
@@ -98,6 +99,22 @@ fun PagerScreen(p: PagerModel, nowMs: Long, ambient: Ambient, unread: Int, bundl
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0 to "Never", 1 to "1 min", 5 to "5", 15 to "15", 30 to "30", 60 to "60").forEach { (min, text) ->
                 Chip(text, info?.autoClearMin == min, canSet) { a.setAutoClear(min) }
+            }
+        }
+        if (info?.petDelayMin != null) {
+            Spacer(Modifier.height(20.dp))
+            Text("Pet scene after", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "The bunny's street replaces the clock when nothing happens. It follows the weather " +
+                    "(turn weather on under Clock screen) and the time of day. Tap the pager with the phone for the clock.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0 to "Never", 2 to "2 min", 5 to "5", 15 to "15", 30 to "30").forEach { (min, text) ->
+                    Chip(text, info.petDelayMin == min, canSet) { a.setPetDelay(min) }
+                }
             }
         }
         if (info?.batteryType != null) {

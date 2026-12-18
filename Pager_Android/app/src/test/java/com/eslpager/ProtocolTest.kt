@@ -127,6 +127,45 @@ class ProtocolTest {
     }
 
     @Test
+    fun petScene() {
+        val json = """{"current":{"time":"2026-12-18T14:00","temperature_2m":-1.4,"apparent_temperature":-5.6,
+            "relative_humidity_2m":88,"is_day":1,"weather_code":73,"cloud_cover":100,"wind_speed_10m":18.0,
+            "wind_direction_10m":270,"wind_gusts_10m":41.4,"visibility":2400.0,"snow_depth":0.07},
+            "hourly":{"time":["2026-12-18T13:00","2026-12-18T14:00","2026-12-18T15:00","2026-12-18T16:00","2026-12-18T17:00"],
+            "precipitation_probability":[90,40,75,60,100]},
+            "daily":{"sunrise":["2026-12-18T07:54"],"sunset":["2026-12-18T16:21"],"temperature_2m_min":[-3.2],
+            "temperature_2m_max":[0.6],"uv_index_max":[0.45]}}"""
+        val noon = 1797598800000L // 2026-12-18 13:00 UTC
+        val w = AmbientSource.parseWeather(json, 47.5, noon)!!
+        assertEquals(Icons.SNOW, w.icon)
+        assertEquals(-1, w.tempC)
+        val s = w.scene!!
+        assertEquals(Scene(
+            kind = Sky.SNOW, intensity = 1, cloud = 100, windKmh = 18, gustKmh = 41, windX = 18, feelsC = -6,
+            humidity = 88, visibility100m = 24, sunriseMin = 474, sunsetMin = 981, minC = -3, maxC = 1,
+            rainChance = 75, uv = 0, snowCm = 7, moonAge = AmbientSource.moonAge(noon), season = 3, isDay = true,
+        ), s)
+        assertEquals(1, AmbientSource.season(11, -33.9)) // December in Sydney: summer
+        assertEquals(0, AmbientSource.season(3, 48.0))
+        assertEquals(0, AmbientSource.moonAge(947182440000L + 3_600_000L))
+        assertEquals(14, AmbientSource.moonAge(947182440000L + 14 * 86_400_000L + 3_600_000L))
+
+        val p = Protocol.scene(s)
+        assertEquals(22, p.size)
+        assertArrayEquals(
+            bytes(0x1B, 8, 1, 100, 18, 41, 18, 0xFA, 88, 24, 0xDA, 1, 0xD5, 3, 0xFD, 1, 75, 0, 7, s.moonAge, 3, 1), p,
+        )
+        assertEquals(Sky.HAIL to 2, Sky.forWeatherCode(99))
+        assertEquals(Sky.FREEZING to 0, Sky.forWeatherCode(56))
+        assertArrayEquals(bytes(0x19, 6, 5), Protocol.setting(Protocol.SET_PET, 5))
+
+        // firmware 2.2 info: pet delay after the battery millivolts
+        val v22 = bytes(2, 2, 2, 2, 3, 250, 0, 122, 0, 0, 74, 1) + ByteArray(20) + bytes(2, 0x50, 0x0F, 5)
+        assertEquals(5, Protocol.parseInfo(v22)!!.petDelayMin)
+        assertEquals(null, Protocol.parseInfo(v22.copyOf(35))!!.petDelayMin)
+    }
+
+    @Test
     fun versions() {
         assert(newer("2.0", "1.x"))
         assert(newer("2.1", "2.0"))

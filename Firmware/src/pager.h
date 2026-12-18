@@ -12,7 +12,7 @@
 
 #define PAGER_PROTO_VERSION 2
 #define PAGER_FW_MAJOR 2
-#define PAGER_FW_MINOR 1
+#define PAGER_FW_MINOR 2
 
 // Flags for pager_show() / BLE opcodes 0x12, 0x16 and 0x17
 #define PAGER_FLAG_FULL_REFRESH 0x01 // full (flashing) refresh instead of partial
@@ -59,6 +59,7 @@
 #define PAGER_SET_LABEL 3      // text, empty = ESL_xxxxxx
 #define PAGER_SET_RED 4        // u8 0/1, red accents on three colour panels
 #define PAGER_SET_BATTERY 5    // u8 BATTERY_AUTO / BATTERY_COIN / BATTERY_LIPO
+#define PAGER_SET_PET 6        // u8 minutes on the clock before the pet scene, 0 = never
 
 #define PAGER_LIPO_SEEN_MV 3450 // a coin cell never gets here
 
@@ -89,7 +90,7 @@ extern pager_state_t pager;
 extern pager_ambient_t pager_ambient;
 
 // Read-only info record behind the image characteristic (see README)
-#define PAGER_INFO_LEN 35
+#define PAGER_INFO_LEN 36
 extern uint8_t pager_info[PAGER_INFO_LEN];
 
 void pager_begin(const uint8_t *title, int len);
@@ -106,3 +107,6 @@ uint8_t pager_is_active(void);
 void pager_minute_tick(void);
 void pager_handler(void);
 void pager_battery_reading(uint16_t mv);
+void pager_set_scene(const uint8_t *data, int len); // opcode 0x1B, see pet.h
+void pager_wake(void);                              // NFC tap: back from the pet scene to the clock
+uint8_t pager_pet_showing(void);

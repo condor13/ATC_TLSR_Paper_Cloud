@@ -35,6 +35,7 @@ object Protocol {
     const val SET_LABEL = 3
     const val SET_RED = 4
     const val SET_BATTERY = 5
+    const val SET_PET = 6
 
     const val BATTERY_AUTO = 0
     const val BATTERY_COIN = 1
@@ -51,6 +52,7 @@ object Protocol {
     private const val OP_UNREAD = 0x18
     private const val OP_SETTING = 0x19
     private const val OP_AMBIENT = 0x1A
+    private const val OP_SCENE = 0x1B
     private const val OP_SET_TIME = 0xDD
 
     /** NFC tap link that opens this app; the tag appends "#ESL_XXXXXX". */
@@ -114,6 +116,22 @@ object Protocol {
         ) + ascii(a.event.orEmpty(), EVENT_MAX)
     }
 
+    /** Weather for the pet scene (firmware 2.2+), 22 bytes: see Firmware/src/pet.h. */
+    fun scene(s: Scene): ByteArray {
+        fun b(v: Int, lo: Int, hi: Int) = v.coerceIn(lo, hi).toByte()
+        return byteArrayOf(
+            OP_SCENE.toByte(),
+            b(s.kind, 0, 255), b(s.intensity, 0, 3), b(s.cloud, 0, 100),
+            b(s.windKmh, 0, 255), b(s.gustKmh, 0, 255), b(s.windX, -127, 127), b(s.feelsC, -99, 99),
+            b(s.humidity, 0, 100), b(s.visibility100m, 0, 255),
+            (s.sunriseMin and 0xff).toByte(), (s.sunriseMin shr 8).toByte(),
+            (s.sunsetMin and 0xff).toByte(), (s.sunsetMin shr 8).toByte(),
+            (s.minC?.coerceIn(-99, 99) ?: -128).toByte(), (s.maxC?.coerceIn(-99, 99) ?: -128).toByte(),
+            b(s.rainChance, 0, 100), b(s.uv, 0, 255), b(s.snowCm, 0, 255), b(s.moonAge, 0, 29),
+            b(s.season, 0, 3), (if (s.isDay) 1 else 0).toByte(),
+        )
+    }
+
     /** NFC tap link: NDEF URI identifier code + rest; null clears it. */
     fun tapUri(uri: String?): ByteArray {
         if (uri == null) return byteArrayOf(OP_SET_URI.toByte(), 0xFF.toByte())
@@ -143,6 +161,7 @@ object Protocol {
             battery = u(10), redAccents = u(11) != 0, label = label,
             batteryType = if (v.size >= 35) u(32) else null,
             batteryMv = if (v.size >= 35) u(33) or (u(34) shl 8) else null,
+            petDelayMin = if (v.size >= 36) u(35) else null,
         )
     }
 
@@ -185,7 +204,76 @@ data class Message(
     val unread: Int = 0,
 )
 
-data class Weather(val icon: Int, val tempC: Int)
+data class Weather(val icon: Int, val tempC: Int, val scene: Scene? = null)
+
+/** Weather kinds of the pet scene (Firmware/src/pet.h PET_WX_*). */
+object Sky {
+    const val UNKNOWN = 0
+    const val CLEAR = 1
+    const val PARTLY = 2
+    const val CLOUDY = 3
+    const val FOG = 4
+    const val DRIZZLE = 5
+    const val RAIN = 6
+    const val FREEZING = 7
+    const val SNOW = 8
+    const val THUNDER = 10
+    const val HAIL = 11
+
+    /** WMO weather code (Open-Meteo) to kind and intensity 0..3. */
+    fun forWeatherCode(code: Int): Pair<Int, Int> = when (code) {
+        0 -> CLEAR to 0
+        1 -> CLEAR to 0
+        2 -> PARTLY to 0
+        3 -> CLOUDY to 0
+        45, 48 -> FOG to 0
+        51 -> DRIZZLE to 0
+        53 -> DRIZZLE to 1
+        55 -> DRIZZLE to 2
+        56, 57 -> FREEZING to 0
+        61 -> RAIN to 0
+        63 -> RAIN to 1
+        65 -> RAIN to 2
+        66 -> FREEZING to 1
+        67 -> FREEZING to 2
+        71, 77 -> SNOW to 0
+        73 -> SNOW to 1
+        75 -> SNOW to 2
+        80 -> RAIN to 0
+        81 -> RAIN to 1
+        82 -> RAIN to 3
+        85 -> SNOW to 1
+        86 -> SNOW to 2
+        95 -> THUNDER to 1
+        96 -> HAIL to 1
+        99 -> HAIL to 2
+        else -> UNKNOWN to 0
+    }
+}
+
+/** Everything the pet scene reacts to. Minutes are local time after midnight. */
+data class Scene(
+    val kind: Int,
+    val intensity: Int = 0,
+    val cloud: Int = 0,
+    val windKmh: Int = 0,
+    val gustKmh: Int = 0,
+    /** East-west part of the wind, km/h; + = blowing towards the east (right on the pager). */
+    val windX: Int = 0,
+    val feelsC: Int = 15,
+    val humidity: Int = 50,
+    val visibility100m: Int = 255,
+    val sunriseMin: Int = 0,
+    val sunsetMin: Int = 0,
+    val minC: Int? = null,
+    val maxC: Int? = null,
+    val rainChance: Int = 0,
+    val uv: Int = 0,
+    val snowCm: Int = 0,
+    val moonAge: Int = 0,
+    val season: Int = 0,
+    val isDay: Boolean = true,
+)
 
 /** Clock screen extras the phone pushes. */
 data class Ambient(val phoneBattery: Int? = null, val weather: Weather? = null, val event: String? = null)
@@ -206,6 +294,8 @@ data class PagerInfo(
     /** Firmware 2.1+: how the pager turns voltage into percent (Protocol.BATTERY_*). */
     val batteryType: Int? = null,
     val batteryMv: Int? = null,
+    /** Firmware 2.2+: minutes on the clock before the pet scene, 0 = never. */
+    val petDelayMin: Int? = null,
 ) {
     val version get() = "$fwMajor.$fwMinor"
 }

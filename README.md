@@ -41,6 +41,25 @@ typeface, black on white or white on black (*inverse*):
   specified up to 3.6 V; a full LiPo (4.2 V) is above that.
 - On black/white/red panels the accents (badge, missed calls, alerts, low battery) are
   red; this can be switched off.
+- **Pet** (firmware 2.2, 2.13" panels): a small stitched bunny lives on the clock screen.
+  After 5 idle minutes (2-30 or never, set in the app or on the web page) the clock makes
+  room for its street: a 1-bit pixel-art house, lantern and tree, with the time moving
+  to the bottom left next to the day's low and high. Tap the pager with a phone to get
+  the clock back; a message also ends it. The scene follows the phone's weather and the
+  time of day: day sky with sun, dithered sunrise/sunset with a striped red sun (birds in
+  the morning, lit windows in the evening), night drawn light on dark with the moon in
+  its real phase, stars and a sleeping bunny. Clouds by cloud cover (grey sky when
+  overcast), drizzle and rain by intensity slanting with the wind, splashes and a
+  puddle, freezing rain with icicles, snow falling and lying (snow caps on the roof,
+  branches, lantern and tombstone), hail, thunderstorms with red lightning, a flipped
+  umbrella and a scared bunny, fog by visibility, wind swooshes, drifting leaves and
+  chimney smoke blown sideways. Spring blossom, a full summer crown, red autumn leaves
+  and a pumpkin, a bare winter tree with a candle. The bunny holds an umbrella when it
+  rains, keeps one ready when rain is likely, wears a scarf in the cold, sunglasses at
+  UV 6+ and fans itself above 28 °C. Carrots in its patch count the unread
+  notifications (up to 4). Without weather from the phone it uses the clock screen's
+  weather icon, the month and usual sunrise/sunset times. The art is drawn by
+  `Firmware/tools/pet_art.py`, which writes `Firmware/src/pet_art.h`.
 
 **Android app** (`Pager_Android`, install `Pager_Android/ESL-Pager.apk`, Android 8+):
 mirrors your phone's notifications and calls to one or several pagers, lets you write
@@ -48,7 +67,10 @@ messages, choose which apps are forwarded, set each pager's name, inverse, red a
 and auto return, and shows a live preview of the e-paper. The clock-screen extras are
 optional: calendar (reads your next event on the phone), weather (sends your approximate
 location, rounded to about 1 km, to open-meteo.com at most every 30 minutes) and phone
-battery. Firmware updates: the app carries the current firmware and offers it when a
+battery. The weather request also brings what the pet scene needs (cloud cover, wind,
+gusts, feels-like, humidity, visibility, sunrise/sunset, low/high, UV, rain chance, snow
+depth); moon phase and season (by hemisphere) are computed on the phone.
+Firmware updates: the app carries the current firmware and offers it when a
 pager runs an older one; any `.bin` can also be installed from a file.
 *Tap to open this app* stores `eslpager://open` in the NFC tag, so tapping the pager
 opens the app on that pager. Text shared from any app ("Share" -> Pager) lands in the
@@ -90,8 +112,9 @@ Opcode | Payload | Meaning
 0x14 | uri_prefix, uri | NFC tap link (NDEF URI code, 0x04 = https://, max 63 bytes; 0xFF clears). Sent in one write, needs MTU > 65
 0x15 | - | acknowledge alert
 0x18 | unread | update the unread badge
-0x19 | key, value | setting, saved in flash: 1 inverse (0/1), 2 auto return (minutes, 0 = never), 3 label (text, empty = `ESL_XXXXXX`, max 20), 4 red accents (0/1), 5 battery (0 auto, 1 coin cell, 2 LiPo)
+0x19 | key, value | setting, saved in flash: 1 inverse (0/1), 2 auto return (minutes, 0 = never), 3 label (text, empty = `ESL_XXXXXX`, max 20), 4 red accents (0/1), 5 battery (0 auto, 1 coin cell, 2 LiPo), 6 pet scene after (minutes, 0 = never)
 0x1A | phone_batt, weather_icon, temp, event | clock extras: phone battery % (0xFF unknown), weather icon (0 none), temperature in °C (int8, -128 unknown), next event text
+0x1B | 21 bytes | pet scene weather (2.2): kind (1 clear, 2 partly, 3 cloudy, 4 fog, 5 drizzle, 6 rain, 7 freezing, 8 snow, 10 thunder, 11 hail), intensity 0-3, cloud %, wind km/h, gust km/h, wind east-west km/h (int8, + = to the right), feels-like °C (int8), humidity %, visibility ×100 m, sunrise and sunset (minutes after local midnight, 16 bit little-endian each), low and high °C (int8, -128 unknown), rain chance %, UV index, snow depth cm, moon age (days 0-29), season (0 spring .. 3 winter), is day
 
 Flags: bit0 = full refresh (otherwise partial, a full refresh is forced every 10 messages),
 bit1 = alert (red LED flash every 2 s, every 1 s for calls, until acknowledged).
@@ -108,7 +131,7 @@ Reading the image characteristic returns 32 bytes on firmware 2.x (one byte befo
 protocol version (2), firmware major, minor, display model, colours (2 or 3), width
 (16 bit little-endian), height, inverse, auto return minutes, battery %, red accents,
 then the label (20 bytes, zero padded). Firmware 2.1 adds battery type (byte 32) and
-battery millivolts (bytes 33-34, little-endian). Settings survive firmware updates that
+battery millivolts (bytes 33-34, little-endian), 2.2 the pet scene delay (byte 35). Settings survive firmware updates that
 add new settings.
 
 #### Compiling:

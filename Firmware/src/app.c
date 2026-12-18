@@ -65,7 +65,10 @@ _attribute_ram_code_ void main_loop(void)
 
     nfc_handler();
     if (nfc_take_field_event())
-        pager_ack(); // tapping the pager with a phone acknowledges an alert
+    {
+        pager_ack();  // tapping the pager with a phone acknowledges an alert
+        pager_wake(); // ... and brings the clock back from the pet scene
+    }
     pager_handler();
 
     uint8_t current_minute = (get_time() / 60) % 60;

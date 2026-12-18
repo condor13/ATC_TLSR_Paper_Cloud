@@ -200,7 +200,7 @@ fun HomeScreen(m: HomeModel, a: HomeActions, sharedText: String? = null, onShare
         ToggleRow("Phone battery", null, m.settings.phoneBattery, a::setPhoneBattery)
         ToggleRow("Next calendar event", "From the calendars on this phone", m.settings.calendar, a::setCalendar)
         ToggleRow(
-            "Weather", "Open-Meteo, with your approximate location (about 1 km)",
+            "Weather", "Open-Meteo, with your approximate location (about 1 km). Also drives the pet scene",
             m.settings.weather, a::setWeather,
         )
         ToggleRow("Warn when a pager runs low", "A phone notification below ${Protocol.BATTERY_LOW}%", m.settings.lowBatteryWarning, a::setLowBatteryWarning)

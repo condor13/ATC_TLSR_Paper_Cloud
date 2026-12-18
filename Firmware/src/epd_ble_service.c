@@ -119,7 +119,8 @@ int epd_ble_handle_write(void *p)
 		pager_set_unread(payload[1]);
 		return 0;
 	// 0x19 <key> <value>             setting: 1 inverse, 2 auto return minutes,
-	//                                3 label text, 4 red accents
+	//                                3 label text, 4 red accents, 5 battery type,
+	//                                6 pet scene delay minutes
 	case 0x19:
 		ASSERT_MIN_LEN(payload_len, 2);
 		pager_set_setting(payload[1], payload + 2, payload_len - 2);
@@ -127,6 +128,10 @@ int epd_ble_handle_write(void *p)
 	// 0x1A <phone batt> <weather icon> <temp> <event text>   clock screen extras
 	case 0x1A:
 		pager_set_ambient(payload + 1, payload_len - 1);
+		return 0;
+	// 0x1B <21 bytes>                weather for the pet scene (pet.h, README)
+	case 0x1B:
+		pager_set_scene(payload + 1, payload_len - 1);
 		return 0;
 	default:
 		return 0;

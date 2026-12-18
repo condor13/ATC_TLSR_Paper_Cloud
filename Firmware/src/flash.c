@@ -62,6 +62,7 @@ void reset_settings_to_default(void)
 	settings.red_accents = 1;
 	settings.label[0] = 0;
 	settings.battery_type = BATTERY_AUTO;
+	settings.pet_delay_min = 5;
 }
 
 void save_settings_to_flash(void)

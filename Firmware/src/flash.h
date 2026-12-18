@@ -27,6 +27,7 @@ typedef struct Settings_struct
 	uint8_t red_accents;// use the red ink of three colour panels for alerts (1 = on)
 	char label[PAGER_LABEL_MAX + 1];// name shown on the clock screen (empty = ESL_xxxxxx), the BLE name stays
 	uint8_t battery_type;// BATTERY_AUTO / BATTERY_COIN / BATTERY_LIPO, how voltage maps to percent
+	uint8_t pet_delay_min;// show the pet scene after this many idle minutes on the clock (0 = never)
 	uint8_t crc;// Needs to be at the last position otherwise the settings can not be validated on next boot!!!!
 } settings_struct;
 

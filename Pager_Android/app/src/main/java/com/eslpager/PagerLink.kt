@@ -41,6 +41,8 @@ data class LinkState(
     val connected get() = status == Status.Connected
     /** Firmware 2+ understands kinds, icons, settings and extras. */
     val v2 get() = (info?.proto ?: 1) >= 2
+    /** Firmware 2.2+ draws the pet scene from the weather. */
+    val pet get() = info?.let { it.fwMajor > 2 || (it.fwMajor == 2 && it.fwMinor >= 2) } ?: false
     val firmware get() = info?.version ?: if (infoRead) "1.x" else null
     val title get() = info?.label?.takeIf { it.isNotBlank() } ?: name
 }
@@ -137,11 +139,18 @@ class PagerLink(
     fun setTapUri(uri: String?, onDone: (Boolean) -> Unit = {}) = scope.launch { onDone(writeAll(listOf(Protocol.tapUri(uri)))) }
     fun syncTime() = scope.launch { awaitReady()?.let { write(rxtxChar, Protocol.setTime()) } }
 
-    fun ambient(a: Ambient) = scope.launch { if (_state.value.v2) writeAll(listOf(Protocol.ambient(a))) }
+    fun ambient(a: Ambient) = scope.launch {
+        if (!_state.value.v2) return@launch
+        val scene = a.weather?.scene
+        val packets = listOf(Protocol.ambient(a)) +
+            if (scene != null && _state.value.pet && mtu - 3 >= Protocol.scene(scene).size) listOf(Protocol.scene(scene)) else emptyList()
+        writeAll(packets)
+    }
 
     fun setInverse(on: Boolean) = setting(Protocol.setting(Protocol.SET_INVERSE, if (on) 1 else 0)) { it.copy(inverse = on) }
     fun setRedAccents(on: Boolean) = setting(Protocol.setting(Protocol.SET_RED, if (on) 1 else 0)) { it.copy(redAccents = on) }
     fun setAutoClear(minutes: Int) = setting(Protocol.setting(Protocol.SET_AUTO_CLEAR, minutes)) { it.copy(autoClearMin = minutes) }
+    fun setPetDelay(minutes: Int) = setting(Protocol.setting(Protocol.SET_PET, minutes)) { it.copy(petDelayMin = minutes) }
     fun setBatteryType(type: Int) = setting(Protocol.setting(Protocol.SET_BATTERY, type)) { it.copy(batteryType = type) }
     fun setLabel(text: String) = setting(Protocol.label(text)) { it.copy(label = Protocol.toAscii(text).take(Protocol.LABEL_MAX)) }
 

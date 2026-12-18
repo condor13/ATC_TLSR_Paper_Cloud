@@ -7,6 +7,7 @@
 #include "time.h"
 #include "battery.h"
 #include "flash.h"
+#include "pet.h"
 
 extern uint16_t battery_mv; // last reading, app.c
 extern settings_struct settings;
@@ -26,6 +27,9 @@ RAM static uint8_t pager_partial_count;
 RAM static uint8_t pager_last_hour = 0xFF;
 RAM static uint8_t settings_save_pending;
 RAM static int body_len;
+RAM static uint8_t pager_idle_min; // minutes on the clock screen without a message or a tap
+RAM static uint8_t pager_pet_on;   // the pet scene replaces the clock
+RAM pet_weather_t pet_weather;
 
 // Only printable ASCII exists in the fonts: map everything else to a space
 // (the phone side transliterates accents etc. before sending).
@@ -103,6 +107,35 @@ void pager_dismiss(void)
     pager.alert = 0;
     pager_dirty = 0;
     pager_clock_dirty = 1;
+    pager_idle_min = 0;
+    if (pager_pet_on)
+    {
+        pager_pet_on = 0;
+        pager_clock_full = 1;
+    }
+}
+
+void pager_wake(void)
+{
+    pager_idle_min = 0;
+    if (pager_pet_on && !pager.active)
+    {
+        pager_pet_on = 0;
+        pager_clock_dirty = 1;
+        pager_clock_full = 1; // most pixels change
+    }
+}
+
+uint8_t pager_pet_showing(void)
+{
+    return pager_pet_on;
+}
+
+// <scene: 21 bytes, see pet.h / README>
+void pager_set_scene(const uint8_t *data, int len)
+{
+    if (pet_set_weather(data, len) && !pager.active)
+        pager_clock_dirty = 1; // the clock screen's bunny sleeps at night too
 }
 
 void pager_ack(void)
@@ -154,6 +187,17 @@ void pager_set_setting(uint8_t key, const uint8_t *value, int len)
             return;
         settings.battery_type = value[0];
         break;
+    case PAGER_SET_PET:
+        if (len < 1)
+            return;
+        settings.pet_delay_min = value[0];
+        if (!value[0] && pager_pet_on)
+        {
+            pager_pet_on = 0;
+            pager_clock_full = 1;
+        }
+        pager_idle_min = 0;
+        break;
     default:
         return;
     }
@@ -196,6 +240,13 @@ void pager_minute_tick(void)
         return;
     }
     pager_clock_dirty = 1;
+    if (pager_idle_min < 255)
+        pager_idle_min++;
+    if (!pager_pet_on && settings.pet_delay_min && pager_idle_min >= settings.pet_delay_min)
+    {
+        pager_pet_on = 1;
+        pager_clock_full = 1;
+    }
     if (hour != pager_last_hour)
         pager_clock_full = 1; // once an hour, to clear ghosting
     pager_last_hour = hour;
@@ -222,6 +273,7 @@ static void pager_info_refresh(void)
     pager_info[32] = settings.battery_type;
     pager_info[33] = battery_mv & 0xFF;
     pager_info[34] = battery_mv >> 8;
+    pager_info[35] = settings.pet_delay_min;
 }
 
 // Called with every new battery reading (main loop)

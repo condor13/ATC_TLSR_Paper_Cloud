@@ -21,6 +21,7 @@ extern const uint8_t ucMirror[];
 #include "pager.h"
 #include "icons_material.h"
 #include "flash.h"
+#include "pet.h"
 
 extern settings_struct settings;
 
@@ -36,6 +37,8 @@ uint8_t epd_buffer[epd_buffer_size];
 uint8_t epd_temp[epd_buffer_size]; // for OneBitDisplay to draw into
 OBDISP obd;                        // virtual display structure
 TIFFIMAGE tiff;
+// The pet scene is composed in the TIFF decoder's memory: the two never run at the same time
+typedef char pet_canvas_fits_in_tiff[sizeof(TIFFIMAGE) >= PET_CANVAS_BYTES ? 1 : -1];
 
 // With this we can force a display if it wasnt detected correctly
 void set_EPD_model(uint8_t model_nr)
@@ -285,7 +288,7 @@ _attribute_ram_code_ void epd_clear(void)
 #define INK_KO 2
 
 static const GFXfont *const ui_small = &Inter_SemiBold_14;
-static const GFXfont *const ui_clock = &InterDisplay_SemiBold_64;
+static const GFXfont *const ui_clock = &InterDisplay_SemiBold_54;
 static const GFXfont *const ui_body[] = {&InterDisplay_SemiBold_32, &Inter_Medium_23, &Inter_Medium_17};
 static const char *const ui_weekday[] = {"SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"};
 static const char *const ui_month[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
@@ -530,16 +533,15 @@ _attribute_ram_code_ uint8_t epd_load_red_plane(int size)
     return 0;
 }
 
-// Idle screen: date + status, big clock, next event, name, phone + weather
-static void paint_clock(void)
+// Header of the idle screens: date left; unread, connection and battery right
+static void paint_status_header(void)
 {
     char buff[48];
     int n;
-    int w = ui_w, vh = ui_vh;
+    int w = ui_w;
     uint8_t level = get_battery_level(ui_batt_mv);
     uint8_t low = level <= PAGER_BATTERY_LOW;
 
-    // header right: battery, connection, waiting notifications
     int x = w - UI_MARGIN;
     draw_battery(x, UI_HEADER_BASE - 9, level, low ? INK_ACC : INK_FG);
     x -= 19;
@@ -558,7 +560,7 @@ static void paint_clock(void)
         x -= draw_pill(x, UI_HEADER_BASE, buff, n) + 6;
     }
 
-    // header left: date, or a hint until the phone has set the clock
+    // date, or a hint until the phone has set the clock
     if (TIME_IS_SET(ui_time))
     {
         int y, m, d;
@@ -569,26 +571,14 @@ static void paint_clock(void)
         n = sprintf(buff, "OPEN THE APP TO SET TIME");
     n = fit_width(ui_small, buff, n, x - UI_MARGIN);
     draw_text(ui_small, UI_MARGIN, UI_HEADER_BASE, buff, n, INK_FG);
+}
 
-    // big clock, centred between header and footer (above the event line)
-    int footer_rule = vh - 24;
-    int ch = cap_height(ui_clock);
-    int space = footer_rule - UI_RULE_Y;
-    int event_h = (pager_ambient.event[0] && space >= ch + 26) ? 18 : 0;
-    int clock_base = UI_RULE_Y + (space - event_h + ch) / 2;
-    n = format_clock(buff, ui_time);
-    draw_text(ui_clock, UI_MARGIN - 2, clock_base, buff, n, INK_FG);
-    if (event_h)
-    {
-        int eb = footer_rule - 6;
-        draw_icon(&Icons_16, UI_MARGIN, eb + 3, ICON_EVENT, INK_FG);
-        int len = fit_width(ui_small, pager_ambient.event, strlen(pager_ambient.event), w - 2 * UI_MARGIN - 21);
-        draw_text(ui_small, UI_MARGIN + 21, eb, pager_ambient.event, len, INK_FG);
-    }
-
-    // footer: label left; phone battery, weather and temperature right
-    draw_hline(UI_MARGIN, w - 1 - UI_MARGIN, footer_rule);
-    int base = vh - 7;
+// Footer right: phone battery, weather icon, temperature. Returns the free x.
+static int paint_footer_right(int base)
+{
+    char buff[16];
+    int n, x;
+    int w = ui_w;
     uint8_t weather = pager_ambient.weather_icon && pager_ambient.weather_temp != -128;
     n = sprintf(buff, "%d", weather ? pager_ambient.weather_temp : ui_temp);
     x = w - UI_MARGIN - 7 - text_width(ui_small, buff, n);
@@ -608,6 +598,56 @@ static void paint_clock(void)
         x -= 15;
         draw_icon(&Icons_16, x, base + 3, ICON_PHONE, phone_low ? INK_ACC : INK_FG);
     }
+    return x;
+}
+
+// One pixel of the art in pet.c: ink, red (accent ink) or paper (left alone)
+static void plot_art(int x, int y, uint8_t v)
+{
+    if (v == PET_PAPER)
+        return;
+    uint8_t ink = v == PET_RED ? INK_ACC : INK_FG;
+    if (ink != INK_FG && ui_pass == 0)
+        ui_red_sig = ui_red_sig * 31 + (uint32_t)(x * 1009 + y * 7 + 3);
+    int c = ui_ink(ink);
+    if (c >= 0)
+        obdSetPixel(&obd, x, y, c, 0);
+}
+
+// Idle screen: date + status, clock with the bunny, next event, name, phone + weather
+static void paint_clock(void)
+{
+    char buff[48];
+    int n;
+    int w = ui_w, vh = ui_vh;
+
+    paint_status_header();
+
+    // clock, centred between header and footer (above the event line)
+    int footer_rule = vh - 24;
+    int ch = cap_height(ui_clock);
+    int space = footer_rule - UI_RULE_Y;
+    int event_h = (pager_ambient.event[0] && space >= ch + 26) ? 18 : 0;
+    int clock_base = UI_RULE_Y + (space - event_h + ch) / 2;
+    n = format_clock(buff, ui_time);
+    draw_text(ui_clock, UI_MARGIN - 2, clock_base, buff, n, INK_FG);
+
+    // the bunny waits on the right, standing on the footer rule
+    int bunny_x = w - UI_MARGIN - 2 - PET_BUNNY_W;
+    pet_draw_bunny(bunny_x, footer_rule - PET_BUNNY_H, ui_time, pager_ambient.weather_temp, plot_art);
+
+    if (event_h)
+    {
+        int eb = footer_rule - 6;
+        draw_icon(&Icons_16, UI_MARGIN, eb + 3, ICON_EVENT, INK_FG);
+        int len = fit_width(ui_small, pager_ambient.event, strlen(pager_ambient.event), bunny_x - 6 - UI_MARGIN - 21);
+        draw_text(ui_small, UI_MARGIN + 21, eb, pager_ambient.event, len, INK_FG);
+    }
+
+    // footer: label left; phone battery, weather and temperature right
+    draw_hline(UI_MARGIN, w - 1 - UI_MARGIN, footer_rule);
+    int base = vh - 7;
+    int x = paint_footer_right(base);
     const char *label = settings.label;
     if (!label[0])
     {
@@ -618,6 +658,71 @@ static void paint_clock(void)
     draw_text(ui_small, UI_MARGIN, base, label, n, INK_FG);
 }
 
+#define PET_TOP 18 // screen row of the scene's first row
+
+// The pet's street, composed in pet.c. Night scenes are drawn light on dark.
+// Red: the red layer on three colour panels, a 50 % dither otherwise.
+static void draw_pet_scene(void)
+{
+    uint8_t *cv = (uint8_t *)&tiff;
+    uint8_t night = pet_compose(cv, ui_time, pager.unread, pager_ambient.weather_icon, pager_ambient.weather_temp);
+    for (int y = 0; y < PET_H; y++)
+        for (int x = 0; x < PET_W; x++)
+        {
+            uint8_t v = pet_get(cv, x, y);
+            if (night && v != PET_RED)
+                v ^= 1;
+            int sy = PET_TOP + y;
+            if (v == PET_INK)
+            {
+                if (ui_pass == 0)
+                    obdSetPixel(&obd, x, sy, 1, 0);
+            }
+            else if (v == PET_RED)
+            {
+                if (!ui_red)
+                {
+                    if ((x + y) & 1)
+                        obdSetPixel(&obd, x, sy, 1, 0);
+                }
+                else if (ui_pass == 0)
+                    ui_red_sig = ui_red_sig * 31 + (uint32_t)(x * 1009 + y * 7 + 3);
+                else
+                    obdSetPixel(&obd, x, sy, 1, 0);
+            }
+        }
+}
+
+// Pet screen: header as on the clock screen, the scene, then the time where the
+// name was and the day's low / high
+static void paint_pet(void)
+{
+    char buff[24];
+    int n;
+    paint_status_header();
+    draw_pet_scene();
+    int base = ui_vh - 7;
+    int x = paint_footer_right(base);
+    const GFXfont *f = ui_body[2];
+    n = format_clock(buff, ui_time);
+    draw_text(f, UI_MARGIN, base, buff, n, INK_FG);
+    int cx = UI_MARGIN + text_width(f, buff, n) + 12;
+    if (pet_weather.valid && pet_weather.temp_min != -128 && pet_weather.temp_max != -128)
+    {
+        n = sprintf(buff, "lo %d  hi %d", pet_weather.temp_min, pet_weather.temp_max);
+        if (cx + text_width(ui_small, buff, n) < x - 8)
+            draw_text(ui_small, cx, base, buff, n, INK_FG);
+    }
+}
+
+static void paint_idle(void)
+{
+    if (pager_pet_showing() && ui_w == PET_W && ui_vh == 122)
+        paint_pet();
+    else
+        paint_clock();
+}
+
 _attribute_ram_code_ void epd_display(uint32_t time_is, uint16_t battery_mv, int16_t temperature, uint8_t full_or_partial)
 {
     if (epd_update_state)
@@ -625,7 +730,7 @@ _attribute_ram_code_ void epd_display(uint32_t time_is, uint16_t battery_mv, int
     ui_time = time_is;
     ui_batt_mv = battery_mv;
     ui_temp = EPD_read_temp(); // before drawing: reading it powers the panel
-    ui_render(paint_clock, full_or_partial);
+    ui_render(paint_idle, full_or_partial);
 }
 
 // Greedy word wrap. Fills starts/lens with up to max_lines lines and returns the
