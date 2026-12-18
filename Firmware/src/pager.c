@@ -149,6 +149,11 @@ void pager_set_setting(uint8_t key, const uint8_t *value, int len)
         pager_want_full = 1;
         pager_clock_full = 1;
         break;
+    case PAGER_SET_BATTERY:
+        if (len < 1 || value[0] > BATTERY_LIPO)
+            return;
+        settings.battery_type = value[0];
+        break;
     default:
         return;
     }
@@ -212,8 +217,22 @@ static void pager_info_refresh(void)
     pager_info[9] = settings.auto_clear_min;
     pager_info[10] = get_battery_level(battery_mv);
     pager_info[11] = settings.red_accents;
-    memset(pager_info + 12, 0, PAGER_INFO_LEN - 12);
+    memset(pager_info + 12, 0, PAGER_LABEL_MAX);
     memcpy(pager_info + 12, settings.label, strlen(settings.label));
+    pager_info[32] = settings.battery_type;
+    pager_info[33] = battery_mv & 0xFF;
+    pager_info[34] = battery_mv >> 8;
+}
+
+// Called with every new battery reading (main loop)
+void pager_battery_reading(uint16_t mv)
+{
+    if (settings.battery_type == BATTERY_AUTO && mv >= PAGER_LIPO_SEEN_MV)
+    {
+        settings.battery_type = BATTERY_LIPO; // remembered, also once the cell runs low
+        settings_save_pending = 1;
+        redraw_current();
+    }
 }
 
 void pager_handler(void)

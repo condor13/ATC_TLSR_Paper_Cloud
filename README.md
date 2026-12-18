@@ -33,6 +33,12 @@ typeface, black on white or white on black (*inverse*):
   been acknowledged.
 - The pager can go back to the clock by itself after 1-60 minutes (never during a
   ringing call). A low pager battery shows on the screen and as a phone notification.
+- Battery: the chip measures its own supply voltage. *Coin cell* maps 2.2-3.1 V linearly
+  to 0-100 % (the original CR2450). *LiPo* uses a LiPo discharge curve (4.2 V = 100 %,
+  3.83 V = 50 %, 3.4 V = 0 %) for a single cell wired straight to the battery pads.
+  *Auto* (default) starts as coin cell and switches to LiPo for good the first time it
+  reads 3.45 V or more. Set it in the app or on the web page. Note that the TLSR8359 is
+  specified up to 3.6 V; a full LiPo (4.2 V) is above that.
 - On black/white/red panels the accents (badge, missed calls, alerts, low battery) are
   red; this can be switched off.
 
@@ -84,7 +90,7 @@ Opcode | Payload | Meaning
 0x14 | uri_prefix, uri | NFC tap link (NDEF URI code, 0x04 = https://, max 63 bytes; 0xFF clears). Sent in one write, needs MTU > 65
 0x15 | - | acknowledge alert
 0x18 | unread | update the unread badge
-0x19 | key, value | setting, saved in flash: 1 inverse (0/1), 2 auto return (minutes, 0 = never), 3 label (text, empty = `ESL_XXXXXX`, max 20), 4 red accents (0/1)
+0x19 | key, value | setting, saved in flash: 1 inverse (0/1), 2 auto return (minutes, 0 = never), 3 label (text, empty = `ESL_XXXXXX`, max 20), 4 red accents (0/1), 5 battery (0 auto, 1 coin cell, 2 LiPo)
 0x1A | phone_batt, weather_icon, temp, event | clock extras: phone battery % (0xFF unknown), weather icon (0 none), temperature in °C (int8, -128 unknown), next event text
 
 Flags: bit0 = full refresh (otherwise partial, a full refresh is forced every 10 messages),
@@ -101,7 +107,9 @@ page do this on connect.
 Reading the image characteristic returns 32 bytes on firmware 2.x (one byte before):
 protocol version (2), firmware major, minor, display model, colours (2 or 3), width
 (16 bit little-endian), height, inverse, auto return minutes, battery %, red accents,
-then the label (20 bytes, zero padded).
+then the label (20 bytes, zero padded). Firmware 2.1 adds battery type (byte 32) and
+battery millivolts (bytes 33-34, little-endian). Settings survive firmware updates that
+add new settings.
 
 #### Compiling:
 Python needs to be installed

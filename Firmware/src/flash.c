@@ -16,11 +16,29 @@ void init_flash(void)
 {
 	flash_read_page(0x78100, sizeof(settings), (uint8_t *)&settings);
 
-	if ((settings.magic != MAGIC_WORD) | (settings.crc != get_crc()) | (settings.len != sizeof(settings)))
+	if (settings.magic == MAGIC_WORD && settings.len == sizeof(settings) && settings.crc == get_crc())
+		return;
+
+	// Settings of an older firmware are a prefix of the current struct (new
+	// fields are only ever added before crc): keep them, default the rest.
+	uint32_t old_len = settings.len;
+	if (settings.magic == MAGIC_WORD && old_len > 8 && old_len < sizeof(settings))
 	{
-		reset_settings_to_default();
-		save_settings_to_flash();
+		uint8_t crc = 0;
+		for (int i = 0; i < old_len - 1; i++)
+			crc ^= ((uint8_t *)&settings)[i];
+		if (crc == ((uint8_t *)&settings)[old_len - 1])
+		{
+			static settings_struct old;
+			memcpy(&old, &settings, old_len - 1);
+			reset_settings_to_default();
+			memcpy((uint8_t *)&settings + 8, (uint8_t *)&old + 8, old_len - 1 - 8);
+			save_settings_to_flash();
+			return;
+		}
 	}
+	reset_settings_to_default();
+	save_settings_to_flash();
 }
 
 void reset_settings_to_default(void)
@@ -43,6 +61,7 @@ void reset_settings_to_default(void)
 	settings.auto_clear_min = 0;
 	settings.red_accents = 1;
 	settings.label[0] = 0;
+	settings.battery_type = BATTERY_AUTO;
 }
 
 void save_settings_to_flash(void)

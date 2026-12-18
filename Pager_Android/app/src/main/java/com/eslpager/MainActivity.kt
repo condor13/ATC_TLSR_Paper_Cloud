@@ -262,6 +262,7 @@ class MainActivity : ComponentActivity() {
             override fun setInverse(on: Boolean) { link.setInverse(on) }
             override fun setRedAccents(on: Boolean) { link.setRedAccents(on) }
             override fun setAutoClear(minutes: Int) { link.setAutoClear(minutes) }
+            override fun setBatteryType(type: Int) { link.setBatteryType(type) }
             override fun setTapLink(onDone: (Boolean) -> Unit) {
                 link.setTapUri(Protocol.APP_TAP_URI) { ok -> runOnUiThread { onDone(ok) } }
             }

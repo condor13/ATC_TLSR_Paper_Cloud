@@ -37,6 +37,7 @@ interface PagerActions {
     fun setInverse(on: Boolean) {}
     fun setRedAccents(on: Boolean) {}
     fun setAutoClear(minutes: Int) {}
+    fun setBatteryType(type: Int) {}
     fun setTapLink(onDone: (Boolean) -> Unit) {}
     fun updateFirmware() {}
     fun updateFromFile() {}
@@ -97,6 +98,19 @@ fun PagerScreen(p: PagerModel, nowMs: Long, ambient: Ambient, unread: Int, bundl
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0 to "Never", 1 to "1 min", 5 to "5", 15 to "15", 30 to "30", 60 to "60").forEach { (min, text) ->
                 Chip(text, info?.autoClearMin == min, canSet) { a.setAutoClear(min) }
+            }
+        }
+        if (info?.batteryType != null) {
+            Spacer(Modifier.height(20.dp))
+            Text("Battery", style = MaterialTheme.typography.titleMedium)
+            Text(
+                batteryText(info), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(Protocol.BATTERY_AUTO to "Auto", Protocol.BATTERY_COIN to "Coin cell", Protocol.BATTERY_LIPO to "LiPo")
+                    .forEach { (type, text) -> Chip(text, info.batteryType == type, canSet) { a.setBatteryType(type) } }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -197,4 +211,17 @@ internal fun newer(a: String, b: String): Boolean {
         if (d != 0) return d > 0
     }
     return false
+}
+
+/** "3.92 V · 74 % · LiPo curve" */
+internal fun batteryText(info: PagerInfo): String {
+    val parts = mutableListOf<String>()
+    info.batteryMv?.takeIf { it > 0 }?.let { parts += "%.2f V".format(java.util.Locale.ROOT, it / 1000f) }
+    parts += "${info.battery} %"
+    parts += when (info.batteryType) {
+        Protocol.BATTERY_LIPO -> "LiPo curve"
+        Protocol.BATTERY_COIN -> "coin cell, 2.2-3.1 V"
+        else -> "auto: switches to LiPo above 3.45 V"
+    }
+    return parts.joinToString(" · ")
 }

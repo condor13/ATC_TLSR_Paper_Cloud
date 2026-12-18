@@ -5,6 +5,9 @@
 #include "stack/ble/ble.h"
 
 #include "battery.h"
+#include "flash.h"
+
+extern settings_struct settings;
 
 _attribute_ram_code_ void adc_init_firmware(ADC_InputPchTypeDef p_ain, ADC_InputNchTypeDef n_ain)
 {
@@ -90,14 +93,34 @@ _attribute_ram_code_ uint16_t get_battery_mv(void)
 	return adc_sample_and_get_result();
 }
 
+// Resting voltage of a LiPo cell at light load (the tag draws microamps)
+static const uint16_t lipo_curve[][2] = {
+	{4200, 100}, {4110, 90}, {4020, 80}, {3950, 70}, {3870, 60}, {3830, 50},
+	{3790, 40}, {3760, 30}, {3730, 20}, {3690, 10}, {3610, 5}, {3400, 0}};
+
 _attribute_ram_code_ uint8_t get_battery_level(uint16_t battery_mv)
 {
-	uint8_t battery_level = (battery_mv - 2200) / (31 - 22);
-	if (battery_level > 100)
-		battery_level = 100;
+	if (settings.battery_type == BATTERY_LIPO)
+	{
+		if (battery_mv >= lipo_curve[0][0])
+			return 100;
+		for (int i = 1; i < sizeof(lipo_curve) / sizeof(lipo_curve[0]); i++)
+		{
+			if (battery_mv >= lipo_curve[i][0])
+			{
+				int dv = lipo_curve[i - 1][0] - lipo_curve[i][0];
+				int dp = lipo_curve[i - 1][1] - lipo_curve[i][1];
+				return lipo_curve[i][1] + (battery_mv - lipo_curve[i][0]) * dp / dv;
+			}
+		}
+		return 0;
+	}
+	// coin cell: straight line, 2.2 V = 0 %, 3.1 V = 100 %
 	if (battery_mv < 2200)
-		battery_level = 0;
-	return battery_level;
+		return 0;
+	if (battery_mv >= 3100)
+		return 100;
+	return (battery_mv - 2200) / 9;
 }
 
 _attribute_ram_code_ void adc_temp_init(void)

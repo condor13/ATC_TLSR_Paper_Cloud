@@ -34,6 +34,11 @@ object Protocol {
     const val SET_AUTO_CLEAR = 2
     const val SET_LABEL = 3
     const val SET_RED = 4
+    const val SET_BATTERY = 5
+
+    const val BATTERY_AUTO = 0
+    const val BATTERY_COIN = 1
+    const val BATTERY_LIPO = 2
 
     private const val OP_BEGIN = 0x10
     private const val OP_APPEND = 0x11
@@ -131,11 +136,13 @@ object Protocol {
     fun parseInfo(v: ByteArray): PagerInfo? {
         if (v.size < 12) return null
         fun u(i: Int) = v[i].toInt() and 0xff
-        val label = v.drop(12).takeWhile { it != 0.toByte() }.toByteArray().toString(Charsets.US_ASCII)
+        val label = v.drop(12).take(LABEL_MAX).takeWhile { it != 0.toByte() }.toByteArray().toString(Charsets.US_ASCII)
         return PagerInfo(
             proto = u(0), fwMajor = u(1), fwMinor = u(2), model = u(3), colors = u(4),
             width = u(5) or (u(6) shl 8), height = u(7), inverse = u(8) != 0, autoClearMin = u(9),
             battery = u(10), redAccents = u(11) != 0, label = label,
+            batteryType = if (v.size >= 35) u(32) else null,
+            batteryMv = if (v.size >= 35) u(33) or (u(34) shl 8) else null,
         )
     }
 
@@ -196,6 +203,9 @@ data class PagerInfo(
     val battery: Int,
     val redAccents: Boolean,
     val label: String,
+    /** Firmware 2.1+: how the pager turns voltage into percent (Protocol.BATTERY_*). */
+    val batteryType: Int? = null,
+    val batteryMv: Int? = null,
 ) {
     val version get() = "$fwMajor.$fwMinor"
 }

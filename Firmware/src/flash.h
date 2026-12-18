@@ -3,6 +3,10 @@
 #define NFC_URI_MAX 63
 #define PAGER_LABEL_MAX 20
 
+#define BATTERY_AUTO 0 // coin cell until a LiPo voltage is seen, then LiPo for good
+#define BATTERY_COIN 1 // 3 V lithium coin cell (original Hanshow power)
+#define BATTERY_LIPO 2 // single LiPo / Li-ion cell on the battery pads
+
 typedef struct Settings_struct
 {
 	uint32_t magic;
@@ -22,6 +26,7 @@ typedef struct Settings_struct
 	uint8_t auto_clear_min;// return to the clock this many minutes after a message (0 = never)
 	uint8_t red_accents;// use the red ink of three colour panels for alerts (1 = on)
 	char label[PAGER_LABEL_MAX + 1];// name shown on the clock screen (empty = ESL_xxxxxx), the BLE name stays
+	uint8_t battery_type;// BATTERY_AUTO / BATTERY_COIN / BATTERY_LIPO, how voltage maps to percent
 	uint8_t crc;// Needs to be at the last position otherwise the settings can not be validated on next boot!!!!
 } settings_struct;
 

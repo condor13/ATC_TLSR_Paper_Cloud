@@ -55,6 +55,7 @@ _attribute_ram_code_ void main_loop(void)
     if (time_reached_period(Timer_CH_1, 30))
     {
         battery_mv = get_battery_mv();
+        pager_battery_reading(battery_mv);
         battery_level = get_battery_level(battery_mv);
         temperature = get_temperature_c();
         set_adv_data(EPD_read_temp() * 10, battery_level, battery_mv);

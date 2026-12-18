@@ -23,7 +23,7 @@ class ScreensTest {
     private val labels = listOf("com.android.calendar" to "Calendar", "com.google.android.gm" to "Gmail", "com.whatsapp" to "WhatsApp")
     private val ambient = Ambient(82, Weather(Icons.PARTLY, 12), "14:30 Design review")
     private fun info(label: String, colors: Int = 2, inverse: Boolean = false) =
-        PagerInfo(2, 2, 0, if (colors == 3) 2 else 1, colors, 250, 122, inverse, 5, 74, true, label)
+        PagerInfo(2, 2, 1, if (colors == 3) 2 else 1, colors, 250, 122, inverse, 5, 74, true, label, Protocol.BATTERY_LIPO, 3920)
     private val kitchen = LinkState("AA:BB", "ESL_AB1C23", LinkState.Status.Connected, 74, info("Kitchen", colors = 3), true)
     private val desk = LinkState("CC:DD", "ESL_09F311", LinkState.Status.Connected, 18, info("Desk", inverse = true), true)
 
@@ -57,13 +57,13 @@ class ScreensTest {
 
     @Test
     fun pagerSettings() = shot {
-        PagerScreen(PagerModel(kitchen, Shown(Message("Mom", "+49 170 1234567", Protocol.KIND_CALL, Icons.CALL), now), true), now, ambient, 1, "2.0", object : PagerActions {})
+        PagerScreen(PagerModel(kitchen, Shown(Message("Mom", "+49 170 1234567", Protocol.KIND_CALL, Icons.CALL), now), true), now, ambient, 1, "2.1", object : PagerActions {})
     }
 
     @Test
     fun pagerOldFirmwareUpdating() = shot {
         val old = LinkState("CC:DD", "ESL_09F311", LinkState.Status.Connected, 64, null, true)
-        PagerScreen(PagerModel(old, null, true, OtaState("Writing", 0.42f)), now, Ambient(), 0, "2.0", object : PagerActions {})
+        PagerScreen(PagerModel(old, null, true, OtaState("Writing", 0.42f)), now, Ambient(), 0, "2.1", object : PagerActions {})
     }
 
     @Test

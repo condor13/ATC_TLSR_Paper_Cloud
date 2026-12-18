@@ -84,6 +84,16 @@ class ProtocolTest {
         assertEquals(PagerInfo(2, 2, 0, 2, 3, 250, 122, true, 5, 64, true, "Kitchen"), i)
         assertEquals("2.0", i.version)
         assertEquals(null, Protocol.parseInfo(bytes(0))) // firmware 1.x
+        assertEquals(null, i.batteryType)
+
+        // firmware 2.1: battery type and millivolts after a full 20 character label
+        val v21 = bytes(2, 2, 1, 2, 3, 250, 0, 122, 0, 0, 74, 1) + "ABCDEFGHIJKLMNOPQRST".toByteArray() + bytes(2, 0x50, 0x0F)
+        val j = Protocol.parseInfo(v21)!!
+        assertEquals("ABCDEFGHIJKLMNOPQRST", j.label)
+        assertEquals(Protocol.BATTERY_LIPO, j.batteryType)
+        assertEquals(3920, j.batteryMv)
+        assertEquals("3.92 V · 74 % · LiPo curve", batteryText(j))
+        assertArrayEquals(bytes(0x19, 5, 2), Protocol.setting(Protocol.SET_BATTERY, Protocol.BATTERY_LIPO))
     }
 
     @Test

@@ -142,6 +142,7 @@ class PagerLink(
     fun setInverse(on: Boolean) = setting(Protocol.setting(Protocol.SET_INVERSE, if (on) 1 else 0)) { it.copy(inverse = on) }
     fun setRedAccents(on: Boolean) = setting(Protocol.setting(Protocol.SET_RED, if (on) 1 else 0)) { it.copy(redAccents = on) }
     fun setAutoClear(minutes: Int) = setting(Protocol.setting(Protocol.SET_AUTO_CLEAR, minutes)) { it.copy(autoClearMin = minutes) }
+    fun setBatteryType(type: Int) = setting(Protocol.setting(Protocol.SET_BATTERY, type)) { it.copy(batteryType = type) }
     fun setLabel(text: String) = setting(Protocol.label(text)) { it.copy(label = Protocol.toAscii(text).take(Protocol.LABEL_MAX)) }
 
     private fun setting(packet: ByteArray, apply: (PagerInfo) -> PagerInfo) = scope.launch {
