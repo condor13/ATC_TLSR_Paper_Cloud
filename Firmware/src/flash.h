@@ -1,6 +1,7 @@
 #pragma once
 
 #define NFC_URI_MAX 63
+#define PAGER_LABEL_MAX 20
 
 typedef struct Settings_struct
 {
@@ -17,6 +18,10 @@ typedef struct Settings_struct
 	uint8_t temp_alarm_point;//divide by ten for value
 	uint8_t nfc_uri_prefix;// NDEF URI identifier code (0x04 = "https://"), 0xFF = no URI record
 	char nfc_uri[NFC_URI_MAX + 1];// rest of the URI the tag hands out on a phone tap, 0-terminated
+	uint8_t inverse;// 1 = white on black screens
+	uint8_t auto_clear_min;// return to the clock this many minutes after a message (0 = never)
+	uint8_t red_accents;// use the red ink of three colour panels for alerts (1 = on)
+	char label[PAGER_LABEL_MAX + 1];// name shown on the clock screen (empty = ESL_xxxxxx), the BLE name stays
 	uint8_t crc;// Needs to be at the last position otherwise the settings can not be validated on next boot!!!!
 } settings_struct;
 

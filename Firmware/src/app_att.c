@@ -4,6 +4,7 @@
 #include "stack/ble/ble.h"
 #include "epd_ble_service.h"
 #include "ble.h"
+#include "pager.h"
 
 typedef struct
 {
@@ -90,7 +91,6 @@ static const  u8 my_EPD_BLEUUID[16]				= { EPD_BLE_CHAR_UUID };
 // 13187B10-EBA9-A3BA-044E-83D3217D9A38
 #define EPD_BLE_SERVICE_UUID 0x38, 0x9a, 0x7d, 0x21, 0xd3, 0x83, 0x4e, 0x04, 0xba, 0xa3, 0xa9, 0xeb, 0x10, 0x7b, 0x18, 0x13
 static const  u8 my_EPD_BLE_ServiceUUID[16]		= { EPD_BLE_SERVICE_UUID };
-static u8 	  my_EPD_BLE_Data 					= 0x00;
 
 // Include attribute (Battery service)
 static const u16 include[3] = {BATT_PS_H, BATT_LEVEL_INPUT_CCB_H, SERVICE_UUID_BATTERY};
@@ -198,7 +198,8 @@ static const attribute_t my_Attributes[] = {
 	////////////////////////////////////// EPD_BLE ////////////////////////////////////////////////////
 	{3,ATT_PERMISSIONS_READ, 2, 16,(u8*)(&my_primaryServiceUUID), (u8*)(&my_EPD_BLE_ServiceUUID), 0},
 	{0,ATT_PERMISSIONS_READ, 2, sizeof(my_EPD_BLECharVal), (u8*)(&my_characterUUID), (u8*)(my_EPD_BLECharVal), 0},
-	{0,ATT_PERMISSIONS_WRITE, 16, sizeof(my_EPD_BLE_Data), (u8*)(&my_EPD_BLEUUID),	(&my_EPD_BLE_Data), (att_readwrite_callback_t) &epd_ble_handle_write},
+	// reads return the pager info record (pager.h), writes are commands
+	{0,ATT_PERMISSIONS_RDWR, 16, PAGER_INFO_LEN, (u8*)(&my_EPD_BLEUUID),	(pager_info), (att_readwrite_callback_t) &epd_ble_handle_write},
 };
 
 void my_att_init(void)

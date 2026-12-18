@@ -69,10 +69,13 @@ int epd_ble_handle_write(void *p)
 	case 0x11:
 		pager_append(payload + 1, payload_len - 1);
 		return 0;
-	// 0x12 <flags>                   show it (bit0 full refresh, bit1 alert LED)
+	// 0x12 <flags> [kind icon unread] show it (bit0 full refresh, bit1 alert LED)
 	case 0x12:
 		ble_set_connection_speed(200);
-		pager_show(payload_len > 1 ? payload[1] : 0);
+		if (payload_len >= 5)
+			pager_show_ex(payload[1], payload[2], payload[3], payload[4]);
+		else
+			pager_show(payload_len > 1 ? payload[1] : 0);
 		return 0;
 	// 0x13                           dismiss, back to the clock screen
 	case 0x13:
@@ -98,6 +101,33 @@ int epd_ble_handle_write(void *p)
 		pager_set_message(payload + 3, title_len, payload + 3 + title_len, payload_len - 3 - title_len, payload[1]);
 		return 0;
 	}
+	// 0x17 <flags> <kind> <icon> <unread> <title len> <title> <body>   message v2
+	case 0x17:
+	{
+		ASSERT_MIN_LEN(payload_len, 6);
+		unsigned int title_len = payload[5];
+		if (6 + title_len > payload_len)
+			return 0;
+		pager_begin(payload + 6, title_len);
+		pager_append(payload + 6 + title_len, payload_len - 6 - title_len);
+		pager_show_ex(payload[1], payload[2], payload[3], payload[4]);
+		return 0;
+	}
+	// 0x18 <unread>                  notifications waiting on the phone (badge)
+	case 0x18:
+		ASSERT_MIN_LEN(payload_len, 2);
+		pager_set_unread(payload[1]);
+		return 0;
+	// 0x19 <key> <value>             setting: 1 inverse, 2 auto return minutes,
+	//                                3 label text, 4 red accents
+	case 0x19:
+		ASSERT_MIN_LEN(payload_len, 2);
+		pager_set_setting(payload[1], payload + 2, payload_len - 2);
+		return 0;
+	// 0x1A <phone batt> <weather icon> <temp> <event text>   clock screen extras
+	case 0x1A:
+		pager_set_ambient(payload + 1, payload_len - 1);
+		return 0;
 	default:
 		return 0;
 	}

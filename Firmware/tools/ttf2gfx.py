@@ -3,19 +3,24 @@
 anti-aliasing) for OneBitDisplay's obdWriteStringCustom().
 
 usage: ttf2gfx.py FONT_FILE PIXEL_SIZE NAME [FIRST LAST] > out.h
+       ttf2gfx.py FONT_FILE PIXEL_SIZE NAME --map FIRST CP,CP,... > out.h
 FIRST/LAST are the character range (default 0x20 0x7E, printable ASCII).
+--map makes an icon font: character FIRST+i draws the glyph at codepoint CP[i]
+(e.g. Material Icons, where every icon sits in the private use area).
 """
 import sys
 from PIL import Image, ImageDraw, ImageFont
 
 
-def convert(path, size, name, first=0x20, last=0x7E):
+def convert(path, size, name, first=0x20, last=0x7E, mapping=None):
     font = ImageFont.truetype(path, size)
     ascent, descent = font.getmetrics()
     bitmap = bytearray()
     glyphs = []
+    if mapping:
+        last = first + len(mapping) - 1
     for code in range(first, last + 1):
-        ch = chr(code)
+        ch = chr(mapping[code - first]) if mapping else chr(code)
         advance = round(font.getlength(ch))
         x0, y0, x1, y1 = font.getbbox(ch, anchor="ls")  # relative to baseline
         w, h = max(0, x1 - x0), max(0, y1 - y0)
@@ -47,6 +52,8 @@ def convert(path, size, name, first=0x20, last=0x7E):
     for code, g in zip(range(first, last + 1), glyphs):
         c = chr(code)
         label = c if c not in "\\'" else "\\" + c
+        if mapping or not c.isprintable():
+            label = f"0x{code:02X}" + (f" = U+{mapping[code - first]:04X}" if mapping else "")
         out.append(f"  {{ {g[0]:5d}, {g[1]:3d}, {g[2]:3d}, {g[3]:3d}, {g[4]:4d}, {g[5]:4d} }}, // '{label}'")
     out.append("};")
     out.append(f"const GFXfont {name} PROGMEM = {{(uint8_t *){name}Bitmaps, (GFXglyph *){name}Glyphs, "
@@ -56,8 +63,14 @@ def convert(path, size, name, first=0x20, last=0x7E):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    first = int(args[3], 0) if len(args) > 3 else 0x20
-    last = int(args[4], 0) if len(args) > 4 else 0x7E
-    text, size = convert(args[0], int(args[1]), args[2], first, last)
+    mapping = None
+    if len(args) > 3 and args[3] == "--map":
+        first = int(args[4], 0)
+        mapping = [int(cp, 16) for cp in args[5].split(",")]
+        last = first + len(mapping) - 1
+    else:
+        first = int(args[3], 0) if len(args) > 3 else 0x20
+        last = int(args[4], 0) if len(args) > 4 else 0x7E
+    text, size = convert(args[0], int(args[1]), args[2], first, last, mapping)
     sys.stdout.write(text)
     sys.stderr.write(f"{args[2]}: {size} bytes\n")

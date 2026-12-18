@@ -20,7 +20,6 @@ RAM uint8_t battery_level;
 RAM uint16_t battery_mv;
 RAM int16_t temperature;
 
-RAM uint8_t hour_refresh = 100;
 RAM uint8_t minute_refresh = 100;
 RAM uint8_t epd_busy_wakeup = 0;
 RAM uint8_t nfc_wakeup_armed = 1; // init_nfc() arms it
@@ -69,24 +68,10 @@ _attribute_ram_code_ void main_loop(void)
     pager_handler();
 
     uint8_t current_minute = (get_time() / 60) % 60;
-    if (current_minute != minute_refresh && pager_is_active())
+    if (current_minute != minute_refresh)
     {
         minute_refresh = current_minute;
-        pager_minute_tick(); // redraws the message header clock
-    }
-    else if (current_minute != minute_refresh)
-    {
-        minute_refresh = current_minute;
-        uint8_t current_hour = ((get_time() / 60) / 60) % 24;
-        if (current_hour != hour_refresh)
-        {
-            hour_refresh = current_hour;
-            epd_display(get_time(), battery_mv, temperature, 1);
-        }
-        else
-        {
-            epd_display(get_time(), battery_mv, temperature, 0);
-        }
+        pager_minute_tick(); // clock screen, message header clock, auto return
     }
 
     if (time_reached_period(Timer_CH_0, 10))

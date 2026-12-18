@@ -19,6 +19,10 @@
 extern const uint8_t ucMirror[];
 #include "fonts_inter.h"
 #include "pager.h"
+#include "icons_material.h"
+#include "flash.h"
+
+extern settings_struct settings;
 
 RAM uint8_t epd_model = 0; // 0 = Undetected, 1 = BW213, 2 = BWR213, 3 = BWR154, 4 = BW213ICE, 5 = BWR350
 const char *epd_model_string[] = {"NC", "BW213", "BWR213", "BWR154", "213ICE", "BWR350", "BWY350"};
@@ -189,7 +193,9 @@ _attribute_ram_code_ uint8_t epd_state_handler(void)
     return epd_update_state;
 }
 
-_attribute_ram_code_ void FixBuffer(uint8_t *pSrc, uint8_t *pDst, uint16_t width, uint16_t height)
+// Rotate the drawing buffer into panel order. xor 0xFF turns drawn pixels black
+// (black RAM: 1 = white), 0x00 keeps them set (inverse screens, red RAM).
+_attribute_ram_code_ void FixBuffer(uint8_t *pSrc, uint8_t *pDst, uint16_t width, uint16_t height, uint8_t xor)
 {
     int x, y;
     uint8_t *s, *d;
@@ -199,7 +205,7 @@ _attribute_ram_code_ void FixBuffer(uint8_t *pSrc, uint8_t *pDst, uint16_t width
         s = &pSrc[y * width];
         for (x = 0; x < width; x++)
         {
-            d[x * (height / 8)] = ~ucMirror[s[width - 1 - x]]; // invert and flip
+            d[x * (height / 8)] = ucMirror[s[width - 1 - x]] ^ xor; // flip (and invert)
         }                                                      // for x
     }                                                          // for y
 }
@@ -242,24 +248,6 @@ _attribute_ram_code_ void epd_display_tiff(uint8_t *pData, int iSize)
     EPD_Display(epd_buffer, epd_buffer_size, 1);
 }
 
-// Drawing resolution of the detected panel (height rounded up to whole bytes)
-static void epd_get_resolution(uint16_t *w, uint16_t *h)
-{
-    *w = 250;
-    *h = 128; // 122 real pixel, but needed to have a full byte
-    if (epd_model == 3)
-    {
-        *w = 200;
-        *h = 200;
-    }
-    else if (epd_model == 4)
-    {
-        *w = 212;
-        *h = 104;
-    }
-    // models 5/6 (3.5") are placeholders and use the 2.13" layout for now
-}
-
 extern uint8_t mac_public[6];
 _attribute_ram_code_ void epd_display_char(uint8_t data)
 {
@@ -278,7 +266,13 @@ _attribute_ram_code_ void epd_clear(void)
 
 
 // ---------------------------------------------------------------------------
-// Screens: minimal black on white, Inter typeface, hairline rules.
+// Screens: minimal, Inter typeface, hairline rules, Material icons.
+//
+// Every screen is a paint function that draws with three inks: INK_FG (black,
+// or white on inverse screens), INK_ACC (red on three colour panels, otherwise
+// like INK_FG) and INK_KO (cut out of an INK_ACC shape). On a three colour
+// panel the paint function runs twice: once for the black RAM and, from inside
+// the driver, once more for the red RAM, so no third frame buffer is needed.
 // ---------------------------------------------------------------------------
 
 #define UI_MARGIN 6
@@ -286,11 +280,72 @@ _attribute_ram_code_ void epd_clear(void)
 #define UI_RULE_Y 21      // hairline under the header
 #define UI_MAX_LINES 10
 
+#define INK_FG 0
+#define INK_ACC 1
+#define INK_KO 2
+
 static const GFXfont *const ui_small = &Inter_SemiBold_14;
 static const GFXfont *const ui_clock = &InterDisplay_SemiBold_64;
 static const GFXfont *const ui_body[] = {&InterDisplay_SemiBold_32, &Inter_Medium_23, &Inter_Medium_17};
 static const char *const ui_weekday[] = {"SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"};
 static const char *const ui_month[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+
+// State of the refresh being drawn (only used during one epd_display* call)
+static uint16_t ui_w, ui_h, ui_vh;
+static uint8_t ui_red;        // accents go to the red layer
+static uint8_t ui_pass;       // 0 = black layer, 1 = red layer
+static uint32_t ui_red_sig;   // hash of what the red layer holds (pass 0)
+static void (*ui_red_painter)(void);
+static uint32_t ui_time;
+static uint16_t ui_batt_mv;
+static int ui_temp;
+RAM static uint32_t ui_last_red_sig; // red layer on the panel now
+
+// Drawing resolution of the detected panel (height rounded up to whole bytes)
+static void epd_get_resolution(uint16_t *w, uint16_t *h)
+{
+    *w = 250;
+    *h = 128; // 122 real pixel, but needed to have a full byte
+    if (epd_model == 3)
+    {
+        *w = 200;
+        *h = 200;
+    }
+    else if (epd_model == 4)
+    {
+        *w = 212;
+        *h = 104;
+    }
+    // models 5/6 (3.5") are placeholders and use the 2.13" layout for now
+}
+
+void epd_get_size(uint16_t *w, uint16_t *h)
+{
+    epd_get_resolution(w, h);
+    if (*h == 128)
+        *h = 122;
+}
+
+uint8_t epd_has_red(void)
+{
+    return epd_model == 2 || epd_model == 3; // BWR 2.13" and 1.54"
+}
+
+// Pixel colour of an ink in the current pass, -1 = not drawn in this pass
+static int ui_ink(uint8_t ink)
+{
+    if (!ui_red)
+        return ink == INK_KO ? 0 : 1;
+    if (ui_pass == 0)
+        return ink == INK_FG ? 1 : -1;
+    return ink == INK_ACC ? 1 : (ink == INK_KO ? 0 : -1);
+}
+
+static void ui_sig(uint8_t ink, int a, int b)
+{
+    if (ink != INK_FG && ui_pass == 0)
+        ui_red_sig = ui_red_sig * 31 + (uint32_t)(a * 1009 + b * 7 + ink + 1);
+}
 
 static int text_width(const GFXfont *font, const char *s, int len)
 {
@@ -312,7 +367,7 @@ static int cap_height(const GFXfont *font)
     return -font->glyph[c - font->first].yOffset;
 }
 
-static void draw_text(const GFXfont *font, int x, int y, const char *s, int len, uint8_t color)
+static void draw_text(const GFXfont *font, int x, int y, const char *s, int len, uint8_t ink)
 {
     char buff[72];
     if (len < 0)
@@ -321,34 +376,84 @@ static void draw_text(const GFXfont *font, int x, int y, const char *s, int len,
         len = sizeof(buff) - 1;
     memcpy(buff, s, len);
     buff[len] = 0;
-    obdWriteStringCustom(&obd, (GFXfont *)font, x, y, buff, color);
+    for (int i = 0; i < len; i++)
+        ui_sig(ink, x + i, y * 131 + buff[i]);
+    int c = ui_ink(ink);
+    if (c >= 0)
+        obdWriteStringCustom(&obd, (GFXfont *)font, x, y, buff, c);
+}
+
+static void draw_icon(const GFXfont *font, int x, int base, uint8_t icon, uint8_t ink)
+{
+    char s = icon;
+    if (icon)
+        draw_text(font, x, base, &s, 1, ink);
 }
 
 static void draw_hline(int x0, int x1, int y)
 {
-    obdDrawLine(&obd, x0, y, x1, y, 1, 0);
+    int c = ui_ink(INK_FG);
+    if (c >= 0)
+        obdDrawLine(&obd, x0, y, x1, y, c, 0);
 }
 
-static void draw_disc(int cx, int cy, int r, uint8_t filled)
+static void draw_rect(int x0, int y0, int x1, int y1, uint8_t filled, uint8_t ink)
 {
+    ui_sig(ink, x0 + y0 * 7, x1 + y1 * 13 + filled);
+    int c = ui_ink(ink);
+    if (c >= 0)
+        obdRectangle(&obd, x0, y0, x1, y1, c, filled);
+}
+
+static void draw_disc(int cx, int cy, int r, uint8_t filled, uint8_t ink)
+{
+    ui_sig(ink, cx + r * 3, cy + filled);
+    int c = ui_ink(ink);
+    if (c < 0)
+        return;
     for (int y = -r; y <= r; y++)
         for (int x = -r; x <= r; x++)
         {
             int d = x * x + y * y;
             if (d <= r * r + r && (filled || d >= (r - 1) * (r - 1) + (r - 1)))
-                obdSetPixel(&obd, cx + x, cy + y, 1, 0);
+                obdSetPixel(&obd, cx + x, cy + y, c, 0);
         }
 }
 
 // Battery outline with a proportional fill, right edge at x, top at y
-static void draw_battery(int x, int y, uint8_t level)
+static void draw_battery(int x, int y, uint8_t level, uint8_t ink)
 {
     int w = 19, h = 9;
-    obdRectangle(&obd, x - w, y, x - 2, y + h - 1, 1, 0);
-    obdRectangle(&obd, x - 1, y + 3, x, y + h - 4, 1, 1);
+    draw_rect(x - w, y, x - 2, y + h - 1, 0, ink);
+    draw_rect(x - 1, y + 3, x, y + h - 4, 1, ink);
     int fill = (w - 5) * level / 100;
     if (fill > 0)
-        obdRectangle(&obd, x - w + 2, y + 2, x - w + 2 + fill - 1, y + h - 3, 1, 1);
+        draw_rect(x - w + 2, y + 2, x - w + 2 + fill - 1, y + h - 3, 1, ink);
+}
+
+// Accent pill with the text cut out, right edge at x_right. Returns its width.
+static int draw_pill(int x_right, int base, const char *text, int len)
+{
+    int tw = text_width(ui_small, text, len);
+    int r = 7;
+    int w = tw + 10;
+    if (w < 2 * r + 1)
+        w = 2 * r + 1;
+    int top = base - 12;
+    int x0 = x_right - w + 1;
+    draw_disc(x0 + r, top + r, r, 1, INK_ACC);
+    draw_disc(x_right - r, top + r, r, 1, INK_ACC);
+    draw_rect(x0 + r, top, x_right - r, top + 2 * r, 1, INK_ACC);
+    draw_text(ui_small, x0 + (w - tw) / 2, base, text, len, INK_KO);
+    return w;
+}
+
+// Truncate s (len chars) so that it fits max_w, returns the new length
+static int fit_width(const GFXfont *font, const char *s, int len, int max_w)
+{
+    while (len > 0 && text_width(font, s, len) > max_w)
+        len--;
+    return len;
 }
 
 // days since 1970-01-01 -> civil date (Howard Hinnant's algorithm)
@@ -375,72 +480,161 @@ static int format_clock(char *buff, uint32_t t)
     return sprintf(buff, "%02d:%02d", (int)((t / 3600) % 24), (int)((t / 60) % 60));
 }
 
-static void ui_begin(uint16_t *w, uint16_t *h, uint16_t *visible_h)
+// Draw one screen: black layer now, red layer when the driver asks for it.
+static void ui_render(void (*paint)(void), uint8_t full_or_partial)
 {
     if (!epd_model)
         EPD_detect_model();
-    epd_get_resolution(w, h);
-    *visible_h = (*h == 128) ? 122 : *h;
-    obdCreateVirtualDisplay(&obd, *w, *h, epd_temp);
-    obdFill(&obd, 0, 0); // white
+    epd_get_resolution(&ui_w, &ui_h);
+    ui_vh = (ui_h == 128) ? 122 : ui_h;
+    ui_red = epd_has_red() && settings.red_accents;
+    ui_pass = 0;
+    ui_red_sig = 0;
+    obdCreateVirtualDisplay(&obd, ui_w, ui_h, epd_temp);
+    obdFill(&obd, 0, 0);
+    paint();
+    FixBuffer(epd_temp, epd_buffer, ui_w, ui_h, settings.inverse ? 0x00 : 0xFF);
+    ui_red_painter = 0;
+    if (ui_red)
+    {
+        // the partial waveform leaves red pixels alone, so a new red layer
+        // needs a full refresh
+        if (ui_red_sig != ui_last_red_sig)
+            full_or_partial = 1;
+        ui_last_red_sig = ui_red_sig;
+        if (ui_red_sig)
+            ui_red_painter = paint;
+    }
+    else
+        ui_last_red_sig = 0;
+    EPD_Display(epd_buffer, ui_w * ui_h / 8, full_or_partial);
+    ui_red_painter = 0;
 }
 
-static void ui_end(uint16_t w, uint16_t h, uint8_t full_or_partial)
+_attribute_ram_code_ uint8_t epd_load_red_plane(int size)
 {
-    FixBuffer(epd_temp, epd_buffer, w, h);
-    EPD_Display(epd_buffer, w * h / 8, full_or_partial);
+    if (ui_red_painter)
+    {
+        // the black RAM is loaded already, so epd_buffer can be reused
+        ui_pass = 1;
+        obdFill(&obd, 0, 0);
+        ui_red_painter();
+        ui_pass = 0;
+        FixBuffer(epd_temp, epd_buffer, ui_w, ui_h, 0x00);
+        EPD_LoadImage(epd_buffer, size, 0x26);
+        return 1;
+    }
+    EPD_WriteCmd(0x26);
+    for (int i = 0; i < size; i++)
+        EPD_WriteData(0x00);
+    return 0;
 }
 
-// Idle screen: date + status, big clock, name and temperature
+// Idle screen: date + status, big clock, next event, name, phone + weather
+static void paint_clock(void)
+{
+    char buff[48];
+    int n;
+    int w = ui_w, vh = ui_vh;
+    uint8_t level = get_battery_level(ui_batt_mv);
+    uint8_t low = level <= PAGER_BATTERY_LOW;
+
+    // header right: battery, connection, waiting notifications
+    int x = w - UI_MARGIN;
+    draw_battery(x, UI_HEADER_BASE - 9, level, low ? INK_ACC : INK_FG);
+    x -= 19;
+    if (low)
+    {
+        n = sprintf(buff, "LOW");
+        x -= 4 + text_width(ui_small, buff, n);
+        draw_text(ui_small, x, UI_HEADER_BASE, buff, n, INK_ACC);
+    }
+    x -= 8;
+    draw_disc(x - 3, UI_HEADER_BASE - 5, 3, ble_get_connected(), INK_FG);
+    x -= 6 + 7;
+    if (pager.unread)
+    {
+        n = pager.unread > 99 ? sprintf(buff, "99+") : sprintf(buff, "%d", pager.unread);
+        x -= draw_pill(x, UI_HEADER_BASE, buff, n) + 6;
+    }
+
+    // header left: date, or a hint until the phone has set the clock
+    if (TIME_IS_SET(ui_time))
+    {
+        int y, m, d;
+        civil_from_days(ui_time / 86400, &y, &m, &d);
+        n = sprintf(buff, "%s %d %s", ui_weekday[(ui_time / 86400 + 4) % 7], d, ui_month[m - 1]);
+    }
+    else
+        n = sprintf(buff, "OPEN THE APP TO SET TIME");
+    n = fit_width(ui_small, buff, n, x - UI_MARGIN);
+    draw_text(ui_small, UI_MARGIN, UI_HEADER_BASE, buff, n, INK_FG);
+
+    // big clock, centred between header and footer (above the event line)
+    int footer_rule = vh - 24;
+    int ch = cap_height(ui_clock);
+    int space = footer_rule - UI_RULE_Y;
+    int event_h = (pager_ambient.event[0] && space >= ch + 26) ? 18 : 0;
+    int clock_base = UI_RULE_Y + (space - event_h + ch) / 2;
+    n = format_clock(buff, ui_time);
+    draw_text(ui_clock, UI_MARGIN - 2, clock_base, buff, n, INK_FG);
+    if (event_h)
+    {
+        int eb = footer_rule - 6;
+        draw_icon(&Icons_16, UI_MARGIN, eb + 3, ICON_EVENT, INK_FG);
+        int len = fit_width(ui_small, pager_ambient.event, strlen(pager_ambient.event), w - 2 * UI_MARGIN - 21);
+        draw_text(ui_small, UI_MARGIN + 21, eb, pager_ambient.event, len, INK_FG);
+    }
+
+    // footer: label left; phone battery, weather and temperature right
+    draw_hline(UI_MARGIN, w - 1 - UI_MARGIN, footer_rule);
+    int base = vh - 7;
+    uint8_t weather = pager_ambient.weather_icon && pager_ambient.weather_temp != -128;
+    n = sprintf(buff, "%d", weather ? pager_ambient.weather_temp : ui_temp);
+    x = w - UI_MARGIN - 7 - text_width(ui_small, buff, n);
+    draw_text(ui_small, x, base, buff, n, INK_FG);
+    draw_disc(w - UI_MARGIN - 3, base - cap_height(ui_small) + 2, 2, 0, INK_FG); // degree sign
+    if (weather)
+    {
+        x -= 19;
+        draw_icon(&Icons_16, x, base + 3, pager_ambient.weather_icon, INK_FG);
+    }
+    if (pager_ambient.phone_battery <= 100)
+    {
+        uint8_t phone_low = pager_ambient.phone_battery <= PAGER_BATTERY_LOW;
+        n = sprintf(buff, "%d%%", pager_ambient.phone_battery);
+        x -= 10 + text_width(ui_small, buff, n);
+        draw_text(ui_small, x, base, buff, n, phone_low ? INK_ACC : INK_FG);
+        x -= 15;
+        draw_icon(&Icons_16, x, base + 3, ICON_PHONE, phone_low ? INK_ACC : INK_FG);
+    }
+    const char *label = settings.label;
+    if (!label[0])
+    {
+        sprintf(buff, "ESL_%02X%02X%02X", mac_public[2], mac_public[1], mac_public[0]);
+        label = buff;
+    }
+    n = fit_width(ui_small, label, strlen(label), x - 8 - UI_MARGIN);
+    draw_text(ui_small, UI_MARGIN, base, label, n, INK_FG);
+}
+
 _attribute_ram_code_ void epd_display(uint32_t time_is, uint16_t battery_mv, int16_t temperature, uint8_t full_or_partial)
 {
     if (epd_update_state)
         return;
-    uint16_t w, h, vh;
-    ui_begin(&w, &h, &vh);
-    char buff[40];
-    int n;
-
-    // top row: date left, battery + connection right
-    if (TIME_IS_SET(time_is))
-    {
-        int y, m, d;
-        civil_from_days(time_is / 86400, &y, &m, &d);
-        n = sprintf(buff, "%s %d %s", ui_weekday[(time_is / 86400 + 4) % 7], d, ui_month[m - 1]);
-    }
-    else
-        n = sprintf(buff, "OPEN THE APP TO SET TIME");
-    draw_text(ui_small, UI_MARGIN, UI_HEADER_BASE, buff, n, 1);
-    draw_battery(w - UI_MARGIN, UI_HEADER_BASE - 9, get_battery_level(battery_mv));
-    draw_disc(w - UI_MARGIN - 30, UI_HEADER_BASE - 5, 3, ble_get_connected());
-
-    // big clock, vertically centred between header and footer
-    int footer_rule = vh - 24;
-    n = format_clock(buff, time_is);
-    int ch = cap_height(ui_clock);
-    int clock_base = UI_RULE_Y + (footer_rule - UI_RULE_Y + ch) / 2;
-    draw_text(ui_clock, UI_MARGIN - 2, clock_base, buff, n, 1);
-
-    // footer: name left, temperature right
-    draw_hline(UI_MARGIN, w - 1 - UI_MARGIN, footer_rule);
-    int base = vh - 7;
-    n = sprintf(buff, "ESL_%02X%02X%02X", mac_public[2], mac_public[1], mac_public[0]);
-    draw_text(ui_small, UI_MARGIN, base, buff, n, 1);
-    n = sprintf(buff, "%d", EPD_read_temp());
-    int tw = text_width(ui_small, buff, n);
-    int tx = w - UI_MARGIN - 7 - tw;
-    draw_text(ui_small, tx, base, buff, n, 1);
-    draw_disc(w - UI_MARGIN - 3, base - cap_height(ui_small) + 2, 2, 0); // degree sign
-
-    ui_end(w, h, full_or_partial);
+    ui_time = time_is;
+    ui_batt_mv = battery_mv;
+    ui_temp = EPD_read_temp(); // before drawing: reading it powers the panel
+    ui_render(paint_clock, full_or_partial);
 }
 
 // Greedy word wrap. Fills starts/lens with up to max_lines lines and returns the
 // number of lines needed for the whole text (may be larger than max_lines).
 static int wrap_text(const GFXfont *font, const char *text, int max_w,
-                     int *starts, int *lens, int max_lines)
+                     int *starts, int *lens, int max_lines, uint8_t *split_word)
 {
     int lines = 0;
+    *split_word = 0;
     int pos = 0;
     int n = strlen(text);
     while (pos < n)
@@ -461,8 +655,13 @@ static int wrap_text(const GFXfont *font, const char *text, int max_w,
             if (end == n || text[end] == ' ' || text[end] == '\n')
                 last_break = end;
         }
-        if (end < n && text[end] != '\n' && last_break > pos)
-            end = last_break;
+        if (end < n && text[end] != '\n' && text[end] != ' ')
+        {
+            if (last_break > pos)
+                end = last_break;
+            else
+                *split_word = 1; // a word wider than the line
+        }
         if (end == pos)
             end++;
         if (lines < max_lines)
@@ -478,79 +677,132 @@ static int wrap_text(const GFXfont *font, const char *text, int max_w,
     return lines;
 }
 
-// Message screen: SENDER ............ 13:37 / hairline / body in the largest
-// size that fits. A dot before the sender marks an unacknowledged alert.
-void epd_display_message(const char *title, const char *body, uint32_t time_is, uint8_t alert, uint8_t full_or_partial)
+// Text in the largest body font where all of it fits the box (top-aligned);
+// if even the smallest font overflows, the last line ends in "...".
+static void draw_fitted(const char *text, int x, int top, int box_w, int box_h, uint8_t vcenter)
 {
-    if (epd_update_state)
-        return;
-    uint16_t w, h, vh;
-    ui_begin(&w, &h, &vh);
-    char buff[PAGER_TITLE_MAX + 1];
-    int n;
-
-    // header
-    n = format_clock(buff, time_is);
-    int clock_w = text_width(ui_small, buff, n);
-    draw_text(ui_small, w - UI_MARGIN - clock_w, UI_HEADER_BASE, buff, n, 1);
-    int x = UI_MARGIN;
-    if (alert)
-    {
-        draw_disc(x + 3, UI_HEADER_BASE - 5, 3, 1);
-        x += 12;
-    }
-    n = 0;
-    for (; title[n] && n < PAGER_TITLE_MAX; n++) // small caps look: upper case
-        buff[n] = (title[n] >= 'a' && title[n] <= 'z') ? title[n] - 32 : title[n];
-    int title_max = w - UI_MARGIN - clock_w - 10 - x;
-    while (n > 0 && text_width(ui_small, buff, n) > title_max)
-        n--;
-    draw_text(ui_small, x, UI_HEADER_BASE, buff, n, 1);
-    draw_hline(UI_MARGIN, w - 1 - UI_MARGIN, UI_RULE_Y);
-
-    // body: pick the largest font where everything fits
     int starts[UI_MAX_LINES], lens[UI_MAX_LINES];
-    int body_w = w - 2 * UI_MARGIN;
-    int body_top = UI_RULE_Y + 7;
-    int body_h = vh - body_top - 3;
     const GFXfont *font = 0;
-    int lines = 0, max_lines = 0, line_h = 0, ch = 0;
+    int lines = 0, max_lines = 0, line_h = 0, ch = 0, descent = 0;
     for (unsigned i = 0; i < sizeof(ui_body) / sizeof(ui_body[0]); i++)
     {
         font = ui_body[i];
         ch = cap_height(font);
         line_h = font->yAdvance * 85 / 100;
         const GFXglyph *g = &font->glyph['g' - font->first];
-        int descent = g->height + g->yOffset; // below the baseline
-        max_lines = 1 + (body_h - ch - descent) / line_h;
+        descent = g->height + g->yOffset; // below the baseline
+        max_lines = 1 + (box_h - ch - descent) / line_h;
         if (max_lines > UI_MAX_LINES)
             max_lines = UI_MAX_LINES;
-        lines = wrap_text(font, body, body_w, starts, lens, UI_MAX_LINES);
-        if (lines <= max_lines)
+        if (max_lines < 1)
+            max_lines = 1;
+        uint8_t split;
+        lines = wrap_text(font, text, box_w, starts, lens, UI_MAX_LINES, &split);
+        if (lines <= max_lines && !split)
             break;
     }
 
     int shown = lines > max_lines ? max_lines : lines;
+    if (vcenter && shown > 0)
+    {
+        int used = ch + (shown - 1) * line_h;
+        top += (box_h - used) / 2;
+    }
     for (int i = 0; i < shown; i++)
     {
-        int base = body_top + ch + i * line_h;
+        int base = top + ch + i * line_h;
         int len = lens[i];
         if (i == shown - 1 && lines > shown) // truncated: end with an ellipsis
         {
             char last[72];
             if (len > (int)sizeof(last) - 4)
                 len = sizeof(last) - 4;
-            memcpy(last, body + starts[i], len);
-            while (len > 0 && text_width(font, last, len) + text_width(font, "...", 3) > body_w)
+            memcpy(last, text + starts[i], len);
+            while (len > 0 && text_width(font, last, len) + text_width(font, "...", 3) > box_w)
                 len--;
             while (len > 0 && last[len - 1] == ' ')
                 len--;
             memcpy(last + len, "...", 3);
-            draw_text(font, UI_MARGIN, base, last, len + 3, 1);
+            draw_text(font, x, base, last, len + 3, INK_FG);
         }
         else
-            draw_text(font, UI_MARGIN, base, body + starts[i], len, 1);
+            draw_text(font, x, base, text + starts[i], len, INK_FG);
+    }
+}
+
+// Message screen: [dot][icon] SENDER ...... [+2] 13:37 / hairline / body in the
+// largest size that fits. Calls: big handset, caller name, number below.
+static void paint_message(void)
+{
+    char buff[PAGER_TITLE_MAX + 1];
+    int n;
+    int w = ui_w, vh = ui_vh;
+    uint8_t call = pager.kind != PAGER_KIND_NOTE;
+
+    // header right: clock, then how many more are waiting on the phone
+    n = format_clock(buff, ui_time);
+    int xr = w - UI_MARGIN - text_width(ui_small, buff, n);
+    draw_text(ui_small, xr, UI_HEADER_BASE, buff, n, INK_FG);
+    xr -= 8;
+    if (pager.unread > 1)
+    {
+        n = pager.unread > 99 ? sprintf(buff, "+99") : sprintf(buff, "+%d", pager.unread - 1);
+        xr -= draw_pill(xr, UI_HEADER_BASE, buff, n) + 6;
     }
 
-    ui_end(w, h, full_or_partial);
+    // header left: alert dot, icon, title in capitals
+    int x = UI_MARGIN;
+    if (pager.alert)
+    {
+        draw_disc(x + 3, UI_HEADER_BASE - 5, 3, 1, INK_ACC);
+        x += 12;
+    }
+    uint8_t icon = pager.kind == PAGER_KIND_CALL ? ICON_CALL : pager.kind == PAGER_KIND_MISSED ? ICON_MISSED : pager.icon;
+    if (icon)
+    {
+        draw_icon(&Icons_16, x, UI_HEADER_BASE + 2, icon, pager.kind == PAGER_KIND_MISSED ? INK_ACC : INK_FG);
+        x += 21;
+    }
+    const char *title = pager.kind == PAGER_KIND_CALL ? "INCOMING CALL" : pager.kind == PAGER_KIND_MISSED ? "MISSED CALL" : pager.title;
+    n = 0;
+    for (; title[n] && n < PAGER_TITLE_MAX; n++) // small caps look: upper case
+        buff[n] = (title[n] >= 'a' && title[n] <= 'z') ? title[n] - 32 : title[n];
+    n = fit_width(ui_small, buff, n, xr - 4 - x);
+    draw_text(ui_small, x, UI_HEADER_BASE, buff, n, call && pager.kind == PAGER_KIND_MISSED ? INK_ACC : INK_FG);
+    draw_hline(UI_MARGIN, w - 1 - UI_MARGIN, UI_RULE_Y);
+
+    int body_top = UI_RULE_Y + 7;
+    int body_h = vh - body_top - 3;
+    if (!call)
+    {
+        draw_fitted(pager.body, UI_MARGIN, body_top, w - 2 * UI_MARGIN, body_h, 0);
+        return;
+    }
+
+    // call: handset left, caller name (title) right, number / detail (body) below
+    int icon_base = body_top + (body_h + 40) / 2;
+    draw_icon(&Icons_40, UI_MARGIN - 2, icon_base, pager.kind == PAGER_KIND_CALL ? 1 : 2,
+              pager.kind == PAGER_KIND_MISSED ? INK_ACC : INK_FG);
+    int tx = UI_MARGIN + 46;
+    int tw = w - tx - UI_MARGIN;
+    int name_h = body_h;
+    if (pager.body[0])
+    {
+        name_h -= 20;
+        int len = strlen(pager.body);
+        int nl = 0;
+        while (nl < len && pager.body[nl] != '\n')
+            nl++;
+        len = fit_width(ui_small, pager.body, nl, tw);
+        draw_text(ui_small, tx, vh - 8, pager.body, len, INK_FG);
+    }
+    draw_fitted(pager.title[0] ? pager.title : "Unknown", tx, body_top, tw, name_h, 1);
+}
+
+void epd_display_message(uint32_t time_is, uint8_t full_or_partial)
+{
+    if (epd_update_state)
+        return;
+    ui_time = time_is;
+    ui_render(paint_message, full_or_partial);
 }

@@ -193,19 +193,20 @@ _attribute_ram_code_ uint8_t EPD_BWR_154_Display(unsigned char *image, int size,
     EPD_WriteData(0xc7);
     EPD_WriteData(0x00);
 
-    EPD_WriteCmd(0x26);// RED Color TODO make something out of it :)
+    // Red RAM (1 = red): the screen code renders its red layer here, or zeros
+    uint8_t red = epd_load_red_plane(size);
     int i;
-    for (i = 0; i < size; i++)
-    {
-        EPD_WriteData(0x00);
-    }
 
     if (!full_or_partial)
     {
+        // Partial waveform. Groups 2 and 3 (bytes 24..47) drive the pixels whose
+        // red bit is set; with a red layer they are left undriven so the red from
+        // the last full refresh stays (the screen code forces a full refresh
+        // whenever the red layer changes).
         EPD_WriteCmd(0x32);
         for (i = 0; i < sizeof(LUT_bwr_154_part); i++)
         {
-            EPD_WriteData(LUT_bwr_154_part[i]);
+            EPD_WriteData((red && i >= 24 && i < 48) ? 0x00 : LUT_bwr_154_part[i]);
         }
     }
     

@@ -6,17 +6,25 @@
 #include "led.h"
 #include "time.h"
 #include "battery.h"
+#include "flash.h"
 
 extern uint16_t battery_mv; // last reading, app.c
+extern settings_struct settings;
+extern uint8_t epd_model;
 
 // After this many partial refreshes a full refresh is forced to clear ghosting.
 #define PAGER_FULL_REFRESH_EVERY 10
 
 RAM pager_state_t pager;
+RAM pager_ambient_t pager_ambient = {0xFF, 0, -128, {0}};
+RAM uint8_t pager_info[PAGER_INFO_LEN];
 RAM static uint8_t pager_dirty;        // message changed, needs drawing
 RAM static uint8_t pager_want_full;    // next draw should be a full refresh
-RAM static uint8_t pager_clock_dirty;  // dismissed, redraw the clock screen
+RAM static uint8_t pager_clock_dirty;  // clock screen needs drawing
+RAM static uint8_t pager_clock_full;   // ... with a full refresh
 RAM static uint8_t pager_partial_count;
+RAM static uint8_t pager_last_hour = 0xFF;
+RAM static uint8_t settings_save_pending;
 RAM static int body_len;
 
 // Only printable ASCII exists in the fonts: map everything else to a space
@@ -39,6 +47,15 @@ static int copy_printable(char *dst, int dst_free, const uint8_t *src, int len)
     return n;
 }
 
+// Redraw whatever is on screen now (after a setting or the badge changed)
+static void redraw_current(void)
+{
+    if (pager.active)
+        pager_dirty = 1;
+    else
+        pager_clock_dirty = 1;
+}
+
 void pager_begin(const uint8_t *title, int len)
 {
     int n = copy_printable(pager.title, PAGER_TITLE_MAX, title, len);
@@ -53,15 +70,24 @@ void pager_append(const uint8_t *text, int len)
     pager.body[body_len] = 0;
 }
 
-void pager_show(uint8_t flags)
+void pager_show_ex(uint8_t flags, uint8_t kind, uint8_t icon, uint8_t unread)
 {
     pager.active = 1;
+    pager.kind = kind <= PAGER_KIND_MISSED ? kind : PAGER_KIND_NOTE;
+    pager.icon = icon <= ICON_LAST ? icon : ICON_NONE;
+    pager.unread = unread;
+    pager.age_min = 0;
     pager_dirty = 1;
     pager_clock_dirty = 0;
     if (flags & PAGER_FLAG_FULL_REFRESH)
         pager_want_full = 1;
     if (flags & PAGER_FLAG_ALERT)
         pager.alert = 1;
+}
+
+void pager_show(uint8_t flags)
+{
+    pager_show_ex(flags, PAGER_KIND_NOTE, ICON_NONE, 0);
 }
 
 void pager_set_message(const uint8_t *title, int title_len, const uint8_t *body, int body_len_in, uint8_t flags)
@@ -86,27 +112,126 @@ void pager_ack(void)
     pager.alert = 0;
 }
 
+void pager_set_unread(uint8_t unread)
+{
+    if (pager.unread == unread)
+        return;
+    pager.unread = unread;
+    redraw_current();
+}
+
+void pager_set_setting(uint8_t key, const uint8_t *value, int len)
+{
+    switch (key)
+    {
+    case PAGER_SET_INVERSE:
+        if (len < 1)
+            return;
+        settings.inverse = value[0] ? 1 : 0;
+        pager_want_full = 1; // every pixel flips, do it cleanly
+        pager_clock_full = 1;
+        break;
+    case PAGER_SET_AUTO_CLEAR:
+        if (len < 1)
+            return;
+        settings.auto_clear_min = value[0];
+        break;
+    case PAGER_SET_LABEL:
+    {
+        int n = copy_printable(settings.label, PAGER_LABEL_MAX, value, len);
+        settings.label[n] = 0;
+        break;
+    }
+    case PAGER_SET_RED:
+        if (len < 1)
+            return;
+        settings.red_accents = value[0] ? 1 : 0;
+        pager_want_full = 1;
+        pager_clock_full = 1;
+        break;
+    default:
+        return;
+    }
+    settings_save_pending = 1; // flash erase is too slow for a BLE callback
+    redraw_current();
+}
+
+// <phone battery %> <weather icon> <weather temp, int8> <next event text>
+void pager_set_ambient(const uint8_t *data, int len)
+{
+    if (len < 3)
+        return;
+    pager_ambient.phone_battery = data[0];
+    pager_ambient.weather_icon = (data[1] >= ICON_SUN && data[1] <= ICON_LAST) ? data[1] : 0;
+    pager_ambient.weather_temp = (int8_t)data[2];
+    int n = copy_printable(pager_ambient.event, PAGER_EVENT_MAX, data + 3, len - 3);
+    pager_ambient.event[n] = 0;
+    if (!pager.active)
+        pager_clock_dirty = 1; // partial refresh, the phone sends this rarely
+}
+
 uint8_t pager_is_active(void)
 {
     return pager.active;
 }
 
-// Called once a minute by the main loop so the clock in the header stays current.
+// Called by the main loop whenever the minute changes.
 void pager_minute_tick(void)
 {
+    uint8_t hour = (get_time() / 3600) % 24;
     if (pager.active)
-        pager_dirty = 1;
+    {
+        if (pager.age_min < 255)
+            pager.age_min++;
+        // incoming calls stay until the phone ends them
+        if (settings.auto_clear_min && pager.kind != PAGER_KIND_CALL && pager.age_min >= settings.auto_clear_min)
+            pager_dismiss();
+        else
+            pager_dirty = 1; // header clock
+        return;
+    }
+    pager_clock_dirty = 1;
+    if (hour != pager_last_hour)
+        pager_clock_full = 1; // once an hour, to clear ghosting
+    pager_last_hour = hour;
+}
+
+static void pager_info_refresh(void)
+{
+    uint16_t w, h;
+    epd_get_size(&w, &h);
+    pager_info[0] = PAGER_PROTO_VERSION;
+    pager_info[1] = PAGER_FW_MAJOR;
+    pager_info[2] = PAGER_FW_MINOR;
+    pager_info[3] = epd_model;
+    pager_info[4] = epd_has_red() ? 3 : 2;
+    pager_info[5] = w & 0xFF;
+    pager_info[6] = w >> 8;
+    pager_info[7] = h;
+    pager_info[8] = settings.inverse;
+    pager_info[9] = settings.auto_clear_min;
+    pager_info[10] = get_battery_level(battery_mv);
+    pager_info[11] = settings.red_accents;
+    memset(pager_info + 12, 0, PAGER_INFO_LEN - 12);
+    memcpy(pager_info + 12, settings.label, strlen(settings.label));
 }
 
 void pager_handler(void)
 {
-    // Unacknowledged alert: short red flash every 2 seconds
-    if (pager.alert && time_reached_period(Timer_CH_2, 2))
+    // Unacknowledged alert: short red flash every 2 seconds (every second for a call)
+    if (pager.alert && time_reached_period(Timer_CH_2, pager.kind == PAGER_KIND_CALL ? 1 : 2))
     {
         set_led_color(1);
         WaitMs(2);
         set_led_color(0);
     }
+
+    if (settings_save_pending)
+    {
+        settings_save_pending = 0;
+        save_settings_to_flash();
+    }
+    pager_info_refresh();
 
     if (epd_state_handler()) // display still busy with the previous refresh
         return;
@@ -114,7 +239,9 @@ void pager_handler(void)
     if (pager_clock_dirty)
     {
         pager_clock_dirty = 0;
-        epd_display(get_time(), battery_mv, 0, 1);
+        uint8_t full = pager_clock_full;
+        pager_clock_full = 0;
+        epd_display(get_time(), battery_mv, 0, full);
         return;
     }
 
@@ -125,5 +252,5 @@ void pager_handler(void)
     uint8_t full = pager_want_full || (pager_partial_count >= PAGER_FULL_REFRESH_EVERY);
     pager_want_full = 0;
     pager_partial_count = full ? 0 : pager_partial_count + 1;
-    epd_display_message(pager.title, pager.body, get_time(), pager.alert, full);
+    epd_display_message(get_time(), full);
 }
