@@ -30,4 +30,8 @@ $(OUT_PATH)/main.o
 # Each subdirectory must supply rules for building sources it contributes
 $(OUT_PATH)/%.o: ./src/%.c
 	@echo 'Building file: $<'
-	@$(TC32_COMPILER_PATH)tc32-elf-gcc $(GCC_FLAGS) $(INCLUDE_PATHS) -c -o"$@" "$<"
+	@$(TC32_COMPILER_PATH)tc32-elf-gcc $(GCC_FLAGS) $(INCLUDE_PATHS) -MMD -MP -c -o"$@" "$<"
+
+# rebuild a file when a header it includes changes (e.g. pager.h -> app_att.c)
+.DEFAULT_GOAL := all
+-include $(wildcard $(OUT_PATH)/*.d)
