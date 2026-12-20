@@ -10,7 +10,13 @@
 // Buttons on the LED pads (the LED resistors removed): red pad PD2, green pad PD3
 #define HW_BUTTONS 0x01     // the pads are buttons to GND, not LEDs
 #define HW_SWAP 0x02        // green pad is Up (default: red pad is Up)
-#define HW_COMMON_BLUE 0x04 // the buttons' common wire is on the blue pad (PA7), not GND
+#define HW_COMMON_BLUE 0x04 // the buttons' common wire is on the blue pad (PA7), not GND (red + green only)
+#define HW_PADS_SHIFT 3     // bits 3-4: which two pads have the buttons (Up first, before HW_SWAP)
+#define HW_PADS_MASK 0x18
+#define HW_PADS_RED_GREEN 0x00
+#define HW_PADS_BLUE_GREEN 0x08
+#define HW_PADS_RED_BLUE 0x10
+#define HW_ALL 0x1F
 
 typedef struct Settings_struct
 {

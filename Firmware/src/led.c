@@ -6,6 +6,7 @@
 #include "led.h"
 #include "main.h"
 #include "flash.h"
+#include "buttons.h"
 
 extern settings_struct settings;
 
@@ -27,31 +28,37 @@ static void led_pin(GPIO_PinTypeDef pin, uint8_t on)
     gpio_set_output_en(pin, on);
 }
 
+static const GPIO_PinTypeDef pad_pin[3] = {LED_RED, LED_GREEN, LED_BLUE};
+
 // Also called again once the settings are loaded, and when the hardware setting changes
 _attribute_ram_code_ void init_led(void)
 {
     uint8_t hw = settings.hw_buttons;
+    uint8_t wake = PAD_RED | PAD_GREEN | PAD_BLUE; // pads whose press (low) wakes the chip
     if (hw & HW_BUTTONS)
     {
-        uint8_t blue_common = hw & HW_COMMON_BLUE;
-        // common on the blue pad: weak pull-ups against its pull-down (and its
-        // drive while awake); common on GND: stronger pull-ups, less noise
-        GPIO_PullTypeDef up = blue_common ? PM_PIN_PULLUP_1M : PM_PIN_PULLUP_10K;
-        pin_idle(LED_RED, up);
-        pin_idle(LED_GREEN, up);
-        pin_idle(LED_BLUE, blue_common ? PM_PIN_PULLDOWN_100K : PM_PIN_PULLUP_1M);
+        uint8_t up, down;
+        buttons_pads(hw, &up, &down);
+        uint8_t used = up | down;
+        uint8_t blue_common = (hw & HW_COMMON_BLUE) && !(used & PAD_BLUE);
+        // common on the blue pad: weak pull-ups against its drive; common on GND:
+        // stronger pull-ups, less noise
+        for (int i = 0; i < 3; i++)
+            pin_idle(pad_pin[i], (used & (1 << i)) ? (blue_common ? PM_PIN_PULLUP_1M : PM_PIN_PULLUP_10K) : PM_PIN_PULLUP_1M);
         if (blue_common)
+        {
+            gpio_setup_up_down_resistor(LED_BLUE, PM_PIN_PULLDOWN_100K);
             gpio_set_output_en(LED_BLUE, 1); // low: the buttons' ground
+        }
+        wake = used;
     }
     else
     {
-        pin_idle(LED_BLUE, PM_PIN_PULLUP_1M);
-        pin_idle(LED_RED, PM_PIN_PULLUP_1M);
-        pin_idle(LED_GREEN, PM_PIN_PULLUP_1M);
+        for (int i = 0; i < 3; i++)
+            pin_idle(pad_pin[i], PM_PIN_PULLUP_1M);
     }
-    // a press (pin low) wakes the chip; LED pins sit high while asleep
-    cpu_set_gpio_wakeup(LED_RED, 0, 1);
-    cpu_set_gpio_wakeup(LED_GREEN, 0, 1);
+    for (int i = 0; i < 3; i++)
+        cpu_set_gpio_wakeup(pad_pin[i], 0, (wake >> i) & 1);
 }
 
 uint8_t led_fitted(void)

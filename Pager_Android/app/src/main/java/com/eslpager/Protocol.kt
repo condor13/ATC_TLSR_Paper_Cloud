@@ -42,6 +42,11 @@ object Protocol {
     const val HW_BUTTONS = 0x01
     const val HW_SWAP = 0x02
     const val HW_COMMON_BLUE = 0x04
+    /** Bits 3-4: which two pads have the buttons (Up pad first, before HW_SWAP), firmware 2.5+. */
+    const val HW_PADS_MASK = 0x18
+    const val HW_PADS_RED_GREEN = 0x00
+    const val HW_PADS_BLUE_GREEN = 0x08
+    const val HW_PADS_RED_BLUE = 0x10
 
     /** Button events the pager notifies on the RxTx characteristic: 0xB7, event. */
     const val EV_REJECT_CALL = 1

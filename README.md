@@ -61,12 +61,13 @@ typeface, black on white or white on black (*inverse*):
   weather icon, the month and usual sunrise/sunset times. The art is drawn by
   `Firmware/tools/pet_art.py`, which writes `Firmware/src/pet_art.h`.
 
-**Buttons instead of the LED** (firmware 2.3): with the LED resistors removed, two
-push buttons can go on the LED pads: Up on the red pad (PD2), Down on the green pad
-(PD3), their other side to ground or to the blue pad (PA7, which the firmware then holds
-low). Never wire a button to the VCC pad. Switch the firmware to buttons by holding both
-for about 3 seconds (it also finds out whether the common wire is on the blue pad), or
-in the app / web page. Holding both again shows an info screen (firmware, name,
+**Buttons instead of the LED** (firmware 2.3, any two pads since 2.5): with the LED
+resistors removed, two push buttons can go on any two of the three LED pads (red PD2,
+green PD3, blue PA7), their other side to ground. With the buttons on red and green the
+common wire may also go to the blue pad, which the firmware then holds low. Never wire
+a button to the VCC pad. Switch the firmware to buttons by holding both for about 3
+seconds (it finds out which pads they are on and where the common wire goes), or in the
+app / web page. Holding both again shows an info screen (firmware, name,
 battery, wiring); any press closes it. With the LED still fitted nothing changes: the
 firmware never drives a pin high, so a button pressed while the LED is in use is safe.
 
@@ -132,7 +133,7 @@ Opcode | Payload | Meaning
 0x14 | uri_prefix, uri | NFC tap link (NDEF URI code, 0x04 = https://, max 63 bytes; 0xFF clears). Sent in one write, needs MTU > 65
 0x15 | - | acknowledge alert
 0x18 | unread | update the unread badge
-0x19 | key, value | setting, saved in flash: 1 inverse (0/1), 2 auto return (minutes, 0 = never), 3 label (text, empty = `ESL_XXXXXX`, max 20), 4 red accents (0/1), 5 battery (0 auto, 1 coin cell, 2 LiPo), 6 pet scene after (minutes, 0 = never), 7 LED pads (bit0 buttons, bit1 swap up/down, bit2 common wire on the blue pad; 0 = LED)
+0x19 | key, value | setting, saved in flash: 1 inverse (0/1), 2 auto return (minutes, 0 = never), 3 label (text, empty = `ESL_XXXXXX`, max 20), 4 red accents (0/1), 5 battery (0 auto, 1 coin cell, 2 LiPo), 6 pet scene after (minutes, 0 = never), 7 LED pads (bit0 buttons, bit1 swap up/down, bit2 common wire on the blue pad, bits 3-4 pads: 0 Up red / Down green, 1 Up blue / Down green, 2 Up red / Down blue; 0 = LED)
 0x1A | phone_batt, weather_icon, temp, event | clock extras: phone battery % (0xFF unknown), weather icon (0 none), temperature in °C (int8, -128 unknown), next event text
 0x1B | 21 bytes | pet scene weather (2.2): kind (1 clear, 2 partly, 3 cloudy, 4 fog, 5 drizzle, 6 rain, 7 freezing, 8 snow, 10 thunder, 11 hail), intensity 0-3, cloud %, wind km/h, gust km/h, wind east-west km/h (int8, + = to the right), feels-like °C (int8), humidity %, visibility ×100 m, sunrise and sunset (minutes after local midnight, 16 bit little-endian each), low and high °C (int8, -128 unknown), rain chance %, UV index, snow depth cm, moon age (days 0-29), season (0 spring .. 3 winter), is day
 

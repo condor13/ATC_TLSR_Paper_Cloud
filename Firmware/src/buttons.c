@@ -14,46 +14,85 @@ extern settings_struct settings;
 #define MIN_PRESS_US 30000 // shorter is contact bounce
 #define PROBE_EVERY_US 200000
 
-RAM static uint8_t b_prev;      // pins seen low last time (bit0 red pad, bit1 green pad)
+RAM static uint8_t b_prev;      // what sample() saw last time (bit0 Up, bit1 Down)
 RAM static uint8_t b_held;      // every pin seen low during this press
 RAM static uint8_t b_long;      // the long press of this press has fired
 RAM static uint8_t b_blue_seen; // LED mode: the press was seen with the blue pad driven low
 RAM static uint32_t b_t0, b_probe;
 RAM uint8_t buttons_presses;
 
-static uint8_t read_pins(void)
+RAM static uint8_t b_pads;      // LED mode: the two pads seen low together
+
+// Pads that read low right now (PAD_* bits)
+static uint8_t pads_low(void)
 {
-    return (gpio_read(LED_RED) ? 0 : 1) | (gpio_read(LED_GREEN) ? 0 : 2);
+    return (gpio_read(LED_RED) ? 0 : PAD_RED) | (gpio_read(LED_GREEN) ? 0 : PAD_GREEN) | (gpio_read(LED_BLUE) ? 0 : PAD_BLUE);
 }
 
 uint8_t buttons_raw(void)
 {
-    return read_pins() | (gpio_read(LED_BLUE) ? 0 : 4);
+    return pads_low();
+}
+
+void buttons_pads(uint8_t hw, uint8_t *up, uint8_t *down)
+{
+    switch (hw & HW_PADS_MASK)
+    {
+    case HW_PADS_BLUE_GREEN:
+        *up = PAD_BLUE;
+        *down = PAD_GREEN;
+        break;
+    case HW_PADS_RED_BLUE:
+        *up = PAD_RED;
+        *down = PAD_BLUE;
+        break;
+    default:
+        *up = PAD_RED;
+        *down = PAD_GREEN;
+    }
+}
+
+// Buttons mode: bit0 the Up pad is low, bit1 the Down pad (before HW_SWAP)
+static uint8_t read_buttons(void)
+{
+    uint8_t up, down, p = pads_low();
+    buttons_pads(settings.hw_buttons, &up, &down);
+    return ((p & up) ? 1 : 0) | ((p & down) ? 2 : 0);
+}
+
+static uint8_t two_or_more(uint8_t p)
+{
+    return p && (p & (p - 1));
 }
 
 static uint8_t sample(void)
 {
     if (settings.hw_buttons & HW_BUTTONS)
-        return read_pins();
-    // LED mode (the LEDs are off whenever this runs): only "both held" matters,
-    // it switches to buttons. Their common may be GND or the blue pad, so also
+        return read_buttons();
+    // LED mode (the LEDs are off whenever this runs): only "two held" matters,
+    // it switches to buttons. Any two of the three pads may have them, to GND.
+    // Their common may also be the blue pad (buttons on red and green), so also
     // look with the blue pad pulled low for a moment (a blue LED would not show it).
-    uint8_t r = read_pins();
-    if (r == 3)
+    uint8_t r = pads_low();
+    if (two_or_more(r))
     {
+        b_pads = r;
         b_blue_seen = 0;
         return 3;
     }
+    if (r & PAD_BLUE) // something holds the blue pad low: no probing
+        return 0;
     if (!b_prev && !clock_time_exceed(b_probe, PROBE_EVERY_US))
         return 0;
     b_probe = clock_time();
     gpio_write(LED_BLUE, 0);
     gpio_set_output_en(LED_BLUE, 1);
     sleep_us(20);
-    r = read_pins();
+    r = pads_low() & (PAD_RED | PAD_GREEN);
     gpio_set_output_en(LED_BLUE, 0);
-    if (r == 3)
+    if (r == (PAD_RED | PAD_GREEN))
     {
+        b_pads = r;
         b_blue_seen = 1;
         return 3;
     }
@@ -66,7 +105,9 @@ static void fire(uint8_t mask, uint8_t is_long)
     {
         if (mask == 3 && is_long)
         {
-            settings.hw_buttons = HW_BUTTONS | (b_blue_seen ? HW_COMMON_BLUE : 0);
+            uint8_t pads = (b_pads & PAD_RED) && (b_pads & PAD_GREEN) ? HW_PADS_RED_GREEN
+                           : (b_pads & PAD_GREEN) ? HW_PADS_BLUE_GREEN : HW_PADS_RED_BLUE;
+            settings.hw_buttons = HW_BUTTONS | pads | (b_blue_seen ? HW_COMMON_BLUE : 0);
             init_led();
             pager_hardware_changed();
             pager_button(BTN_BOTH | BTN_LONG); // shows the info screen

@@ -136,8 +136,14 @@ fun PagerScreen(p: PagerModel, nowMs: Long, ambient: Ambient, unread: Int, bundl
             val buttons = hw and Protocol.HW_BUTTONS != 0
             Spacer(Modifier.height(20.dp))
             Text("On the LED pads", style = MaterialTheme.typography.titleMedium)
+            val pads = hw and Protocol.HW_PADS_MASK
+            val (padUp, padDown) = when (pads) {
+                Protocol.HW_PADS_BLUE_GREEN -> "blue" to "green"
+                Protocol.HW_PADS_RED_BLUE -> "red" to "blue"
+                else -> "red" to "green"
+            }.let { if (hw and Protocol.HW_SWAP != 0) it.second to it.first else it }
             Text(
-                if (buttons) "Up on the red pad, Down on the green pad. Clock: Up pet, Down last messages. " +
+                if (buttons) "Up on the $padUp pad, Down on the $padDown pad. Clock: Up pet, Down last messages. " +
                     "Message: Up / Down older / newer, hold Down to clear. Call: Up silences, hold Down declines. " +
                     "Pet: Up pats, hold Up feeds it (marks all read), Down clock. Hold both for the info screen."
                 else "The LED blinks for new messages. Wired buttons instead? Choose Buttons, or hold both on the pager for 3 seconds.",
@@ -147,14 +153,21 @@ fun PagerScreen(p: PagerModel, nowMs: Long, ambient: Ambient, unread: Int, bundl
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Chip("LED", !buttons, canSet) { a.setHardware(0) }
-                Chip("Buttons", buttons, canSet) { a.setHardware(Protocol.HW_BUTTONS or (hw and Protocol.HW_COMMON_BLUE)) }
+                Chip("Buttons", buttons, canSet) { a.setHardware(Protocol.HW_BUTTONS or (hw and (Protocol.HW_COMMON_BLUE or Protocol.HW_PADS_MASK))) }
+            }
+            if (buttons && link.info?.let { it.fwMajor > 2 || it.fwMinor >= 5 } == true) {
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(Protocol.HW_PADS_RED_GREEN to "Red + green", Protocol.HW_PADS_BLUE_GREEN to "Blue + green", Protocol.HW_PADS_RED_BLUE to "Red + blue")
+                        .forEach { (p, text) -> Chip(text, pads == p, canSet) { a.setHardware((hw and Protocol.HW_PADS_MASK.inv()) or p) } }
+                }
             }
             if (buttons) {
                 Spacer(Modifier.height(6.dp))
-                ToggleRow("Swap Up and Down", "Up on the green pad", hw and Protocol.HW_SWAP != 0, canSet) { on ->
+                ToggleRow("Swap Up and Down", null, hw and Protocol.HW_SWAP != 0, canSet) { on ->
                     a.setHardware(if (on) hw or Protocol.HW_SWAP else hw and Protocol.HW_SWAP.inv())
                 }
-                ToggleRow("Common wire on the blue pad", "Off: the buttons go to ground", hw and Protocol.HW_COMMON_BLUE != 0, canSet) { on ->
+                if (pads == Protocol.HW_PADS_RED_GREEN) ToggleRow("Common wire on the blue pad", "Off: the buttons go to ground", hw and Protocol.HW_COMMON_BLUE != 0, canSet) { on ->
                     a.setHardware(if (on) hw or Protocol.HW_COMMON_BLUE else hw and Protocol.HW_COMMON_BLUE.inv())
                 }
             }

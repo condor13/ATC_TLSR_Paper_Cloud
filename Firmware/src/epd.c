@@ -19,6 +19,7 @@
 extern const uint8_t ucMirror[];
 #include "fonts_inter.h"
 #include "pager.h"
+#include "buttons.h"
 #include "icons_material.h"
 #include "flash.h"
 #include "pet.h"
@@ -715,6 +716,11 @@ static void paint_pet(void)
     }
 }
 
+static const char *pad_name(uint8_t pad)
+{
+    return pad == PAD_RED ? "red" : pad == PAD_GREEN ? "green" : "blue";
+}
+
 // Info screen (both buttons held): firmware, name, battery, button wiring
 static void paint_info(void)
 {
@@ -734,8 +740,15 @@ static void paint_info(void)
     sprintf(l2, "Battery %d.%02d V  %d%%  %s", ui_batt_mv / 1000, (ui_batt_mv % 1000) / 10, level, batt);
     if (settings.hw_buttons & HW_BUTTONS)
     {
-        uint8_t sw = settings.hw_buttons & HW_SWAP;
-        sprintf(l3, "Buttons: up %s, down %s", sw ? "green" : "red", sw ? "red" : "green");
+        uint8_t up, down;
+        buttons_pads(settings.hw_buttons, &up, &down);
+        if (settings.hw_buttons & HW_SWAP)
+        {
+            uint8_t t = up;
+            up = down;
+            down = t;
+        }
+        sprintf(l3, "Buttons: up %s, down %s", pad_name(up), pad_name(down));
         sprintf(l4, "%s", (settings.hw_buttons & HW_COMMON_BLUE) ? "Common on blue, any key closes" : "Any button closes");
     }
     else

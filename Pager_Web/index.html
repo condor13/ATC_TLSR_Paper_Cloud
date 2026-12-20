@@ -114,6 +114,10 @@
       <option value="3">Buttons: up green, down red</option>
       <option value="5">Buttons, common on blue: up red, down green</option>
       <option value="7">Buttons, common on blue: up green, down red</option>
+      <option value="9">Buttons: up blue, down green</option>
+      <option value="11">Buttons: up green, down blue</option>
+      <option value="17">Buttons: up red, down blue</option>
+      <option value="19">Buttons: up blue, down red</option>
     </select>
   </div>
   <div class="row" id="btntestrow">
@@ -234,7 +238,7 @@ function showInfo() {
   $('hwrow').style.display = info.hardware == null ? 'none' : '';
   $('btntestrow').style.display = '';
   $('btntestout').textContent = info.pads == null ? 'Needs firmware 2.4 on the pager (this one runs ' + info.version + '): update it below first.' : '';
-  if (info.hardware != null) $('hardware').value = info.hardware & 7;
+  if (info.hardware != null) $('hardware').value = info.hardware & 0x1F;
 }
 
 function setting(key, value) {

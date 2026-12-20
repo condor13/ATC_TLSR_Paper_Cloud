@@ -14,3 +14,9 @@ uint8_t buttons_poll(void);
 // and how many presses were seen since boot (any mode, wraps at 255).
 uint8_t buttons_raw(void);
 extern uint8_t buttons_presses;
+
+// The pads used by the HW_PADS_* setting: Up pad, Down pad (PAD_* bits, before HW_SWAP)
+#define PAD_RED 1
+#define PAD_GREEN 2
+#define PAD_BLUE 4
+void buttons_pads(uint8_t hw, uint8_t *up, uint8_t *down);

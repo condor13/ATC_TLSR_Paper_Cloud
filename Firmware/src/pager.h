@@ -12,7 +12,7 @@
 
 #define PAGER_PROTO_VERSION 2
 #define PAGER_FW_MAJOR 2
-#define PAGER_FW_MINOR 4
+#define PAGER_FW_MINOR 5
 
 // Flags for pager_show() / BLE opcodes 0x12, 0x16 and 0x17
 #define PAGER_FLAG_FULL_REFRESH 0x01 // full (flashing) refresh instead of partial

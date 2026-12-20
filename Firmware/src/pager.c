@@ -214,7 +214,7 @@ void pager_set_setting(uint8_t key, const uint8_t *value, int len)
         settings.battery_type = value[0];
         break;
     case PAGER_SET_HARDWARE:
-        if (len < 1 || value[0] > (HW_BUTTONS | HW_SWAP | HW_COMMON_BLUE))
+        if (len < 1 || value[0] > HW_ALL || (value[0] & HW_PADS_MASK) == HW_PADS_MASK)
             return;
         settings.hw_buttons = value[0];
         init_led();
