@@ -9,7 +9,12 @@ import kotlinx.coroutines.flow.asStateFlow
  * The connections to every pager in the app, kept in step with [Prefs].
  * Notifications go to the pagers that mirror; written messages go to all.
  */
-class Pagers(private val context: Context, private val prefs: Prefs, private val ambient: () -> Ambient?) {
+class Pagers(
+    private val context: Context,
+    private val prefs: Prefs,
+    private val ambient: () -> Ambient?,
+    private val events: (PagerLink, Int) -> Unit = { _, _ -> },
+) {
     private val _links = MutableStateFlow<List<PagerLink>>(emptyList())
     val links: StateFlow<List<PagerLink>> = _links.asStateFlow()
 
@@ -21,7 +26,7 @@ class Pagers(private val context: Context, private val prefs: Prefs, private val
         val keep = _links.value.filter { l -> wanted.any { it.address == l.address } }
         _links.value.filter { it !in keep }.forEach { it.close() }
         val added = wanted.filter { w -> keep.none { it.address == w.address } }.map { w ->
-            PagerLink(context, w.address, w.name, onReady = ::onReady, onBattery = ::onBattery)
+            PagerLink(context, w.address, w.name, onReady = ::onReady, onBattery = ::onBattery, onEvent = ::onEvent)
         }
         _links.value = (keep + added).sortedBy { it.state.value.name }
         added.forEach { it.connect() }
@@ -72,6 +77,8 @@ class Pagers(private val context: Context, private val prefs: Prefs, private val
         val c = current
         if (c != null && link in mirroring() && link.shown.value?.message != c.first) link.show(c.first, c.second and Protocol.FLAG_ALERT.inv())
     }
+
+    private fun onEvent(link: PagerLink, ev: Int) = events(link, ev)
 
     private fun onBattery(link: PagerLink, level: Int) {
         Alerts.pagerBattery(context, link.state.value, level, prefs.value.lowBatteryWarning)

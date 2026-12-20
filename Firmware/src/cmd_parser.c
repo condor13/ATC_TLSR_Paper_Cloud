@@ -7,6 +7,7 @@
 
 #include "time.h"
 #include "flash.h"
+#include "led.h"
 
 extern settings_struct settings;
 
@@ -14,7 +15,9 @@ extern settings_struct settings;
 void cmd_parser(void * p){
 	rf_packet_att_data_t *req = (rf_packet_att_data_t*)p;
 	uint8_t inData = req->dat[0];
-	if(inData == 0xFF){
+	if((inData == 0xFF || inData == 0xCC) && !led_fitted()){
+		// old pin test commands: never drive a pin that has a button on it
+	}else if(inData == 0xFF){
 	gpio_set_func(testPin, AS_GPIO);
 	gpio_set_output_en(testPin, 1);
 	gpio_set_input_en(testPin, 0); 

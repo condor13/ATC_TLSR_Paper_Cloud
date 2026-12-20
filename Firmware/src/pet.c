@@ -489,7 +489,23 @@ static uint8_t kind_from_icon(uint8_t icon)
     return PET_WX_UNKNOWN;
 }
 
-uint8_t pet_compose(uint8_t *canvas, uint32_t t, uint8_t unread, uint8_t weather_icon, int8_t temp)
+// A small red heart with an ink outline, top left at mockup (x, y)
+static void draw_heart(int x, int y)
+{
+    static const char *const rows[8] = {
+        ".##...##.", "#rr#.#rr#", "#rrr#rrr#", "#rrrrrrr#",
+        ".#rrrrr#.", "..#rrr#..", "...#r#...", "....#....",
+    };
+    for (int j = 0; j < 8; j++)
+        for (int i = 0; i < 9; i++)
+        {
+            char c = rows[j][i];
+            if (c != '.')
+                gput(x + i, y + j, c == 'r' ? PET_RED : PET_INK);
+        }
+}
+
+uint8_t pet_compose(uint8_t *canvas, uint32_t t, uint8_t unread, uint8_t weather_icon, int8_t temp, uint8_t mood)
 {
     const pet_weather_t *w = &pet_weather;
     cv = canvas;
@@ -623,8 +639,12 @@ uint8_t pet_compose(uint8_t *canvas, uint32_t t, uint8_t unread, uint8_t weather
         blit(ART_SUNGLASSES, 0, 0);
     if (!asleep && !precip && feels >= 28)
         blit(ART_FAN, 0, 0);
-    if (asleep)
+    if (asleep && !mood)
         blit(ART_ZZZ, 0, 0);
+    if (mood) // petted: a heart beside its head; fed: two (left, clear of the umbrella)
+        draw_heart(133, 46);
+    if (mood >= 2)
+        draw_heart(135, 35);
 
     // in front
     if (snowing)

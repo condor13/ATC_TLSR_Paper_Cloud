@@ -5,51 +5,65 @@
 #include "drivers/8258/flash.h"
 #include "led.h"
 #include "main.h"
+#include "flash.h"
 
+extern settings_struct settings;
+
+// The RGB LED is common anode: a colour lights while its pin drives low. "Off"
+// means not driven at all (input with a pull-up), so a button soldered to a LED
+// pad can never short a pin that drives high, whatever the setting says.
+static void pin_idle(GPIO_PinTypeDef pin, GPIO_PullTypeDef pull)
+{
+    gpio_set_func(pin, AS_GPIO);
+    gpio_setup_up_down_resistor(pin, pull);
+    gpio_write(pin, 0);
+    gpio_set_output_en(pin, 0);
+    gpio_set_input_en(pin, 1);
+}
+
+static void led_pin(GPIO_PinTypeDef pin, uint8_t on)
+{
+    gpio_write(pin, 0);
+    gpio_set_output_en(pin, on);
+}
+
+// Also called again once the settings are loaded, and when the hardware setting changes
 _attribute_ram_code_ void init_led(void)
 {
-    gpio_setup_up_down_resistor(LED_BLUE, PM_PIN_PULLUP_1M);
-    gpio_write(LED_BLUE, 1);
-    gpio_set_func(LED_BLUE, AS_GPIO);
-    gpio_set_output_en(LED_BLUE, 1);
-    gpio_set_input_en(LED_BLUE, 0);
+    uint8_t hw = settings.hw_buttons;
+    if (hw & HW_BUTTONS)
+    {
+        uint8_t blue_common = hw & HW_COMMON_BLUE;
+        // common on the blue pad: weak pull-ups against its pull-down (and its
+        // drive while awake); common on GND: stronger pull-ups, less noise
+        GPIO_PullTypeDef up = blue_common ? PM_PIN_PULLUP_1M : PM_PIN_PULLUP_10K;
+        pin_idle(LED_RED, up);
+        pin_idle(LED_GREEN, up);
+        pin_idle(LED_BLUE, blue_common ? PM_PIN_PULLDOWN_100K : PM_PIN_PULLUP_1M);
+        if (blue_common)
+            gpio_set_output_en(LED_BLUE, 1); // low: the buttons' ground
+    }
+    else
+    {
+        pin_idle(LED_BLUE, PM_PIN_PULLUP_1M);
+        pin_idle(LED_RED, PM_PIN_PULLUP_1M);
+        pin_idle(LED_GREEN, PM_PIN_PULLUP_1M);
+    }
+    // a press (pin low) wakes the chip; LED pins sit high while asleep
+    cpu_set_gpio_wakeup(LED_RED, 0, 1);
+    cpu_set_gpio_wakeup(LED_GREEN, 0, 1);
+}
 
-    gpio_write(LED_RED, 1);
-    gpio_setup_up_down_resistor(LED_RED, PM_PIN_PULLUP_1M);
-    gpio_set_func(LED_RED, AS_GPIO);
-    gpio_set_output_en(LED_RED, 1);
-    gpio_set_input_en(LED_RED, 0);
-
-    gpio_setup_up_down_resistor(LED_GREEN, PM_PIN_PULLUP_1M);
-    gpio_write(LED_GREEN, 1);
-    gpio_set_func(LED_GREEN, AS_GPIO);
-    gpio_set_output_en(LED_GREEN, 1);
-    gpio_set_input_en(LED_GREEN, 0);
+uint8_t led_fitted(void)
+{
+    return !(settings.hw_buttons & HW_BUTTONS);
 }
 
 _attribute_ram_code_ void set_led_color(uint8_t color)
 {
-    switch (color)
-    {
-    case 1:
-        gpio_write(LED_BLUE, 1);
-        gpio_write(LED_RED, 0);
-        gpio_write(LED_GREEN, 1);
-        break;
-    case 2:
-        gpio_write(LED_BLUE, 1);
-        gpio_write(LED_RED, 1);
-        gpio_write(LED_GREEN, 0);
-        break;
-    case 3:
-        gpio_write(LED_BLUE, 0);
-        gpio_write(LED_RED, 1);
-        gpio_write(LED_GREEN, 1);
-        break;
-    default:
-        gpio_write(LED_BLUE, 1);
-        gpio_write(LED_RED, 1);
-        gpio_write(LED_GREEN, 1);
-        break;
-    }
+    if (!led_fitted())
+        return;
+    led_pin(LED_RED, color == 1);
+    led_pin(LED_GREEN, color == 2);
+    led_pin(LED_BLUE, color == 3);
 }

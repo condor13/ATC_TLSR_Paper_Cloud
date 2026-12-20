@@ -36,6 +36,19 @@ object Protocol {
     const val SET_RED = 4
     const val SET_BATTERY = 5
     const val SET_PET = 6
+    const val SET_HARDWARE = 7
+
+    /** Setting 7 bits: what is soldered to the LED pads (firmware 2.3+). */
+    const val HW_BUTTONS = 0x01
+    const val HW_SWAP = 0x02
+    const val HW_COMMON_BLUE = 0x04
+
+    /** Button events the pager notifies on the RxTx characteristic: 0xB7, event. */
+    const val EV_REJECT_CALL = 1
+    const val EV_SILENCE = 2
+    const val EV_DISMISSED = 3
+    const val EV_FED = 4
+    private const val EVENT_MARK = 0xB7
 
     const val BATTERY_AUTO = 0
     const val BATTERY_COIN = 1
@@ -150,6 +163,10 @@ object Protocol {
         )
     }
 
+    /** A button event notified by the pager, or null for any other notification. */
+    fun parseEvent(v: ByteArray): Int? =
+        if (v.size == 2 && (v[0].toInt() and 0xff) == EVENT_MARK) (v[1].toInt() and 0xff).takeIf { it in EV_REJECT_CALL..EV_FED } else null
+
     /** Info record read from the image characteristic; firmware 1.x returns a single byte. */
     fun parseInfo(v: ByteArray): PagerInfo? {
         if (v.size < 12) return null
@@ -162,6 +179,7 @@ object Protocol {
             batteryType = if (v.size >= 35) u(32) else null,
             batteryMv = if (v.size >= 35) u(33) or (u(34) shl 8) else null,
             petDelayMin = if (v.size >= 36) u(35) else null,
+            hardware = if (v.size >= 37) u(36) else null,
         )
     }
 
@@ -296,6 +314,8 @@ data class PagerInfo(
     val batteryMv: Int? = null,
     /** Firmware 2.2+: minutes on the clock before the pet scene, 0 = never. */
     val petDelayMin: Int? = null,
+    /** Firmware 2.3+: HW_* bits, LEDs (0) or buttons on the LED pads. */
+    val hardware: Int? = null,
 ) {
     val version get() = "$fwMajor.$fwMinor"
 }

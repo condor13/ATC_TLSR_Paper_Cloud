@@ -166,6 +166,20 @@ class ProtocolTest {
     }
 
     @Test
+    fun buttons() {
+        // firmware 2.3 info: hardware bits after the pet delay
+        val v23 = bytes(2, 2, 3, 2, 3, 250, 0, 122, 0, 0, 74, 1) + ByteArray(20) + bytes(2, 0x50, 0x0F, 5, 0x05)
+        assertEquals(Protocol.HW_BUTTONS or Protocol.HW_COMMON_BLUE, Protocol.parseInfo(v23)!!.hardware)
+        assertEquals(null, Protocol.parseInfo(v23.copyOf(36))!!.hardware)
+        assertArrayEquals(bytes(0x19, 7, 3), Protocol.setting(Protocol.SET_HARDWARE, Protocol.HW_BUTTONS or Protocol.HW_SWAP))
+        assertEquals(Protocol.EV_REJECT_CALL, Protocol.parseEvent(bytes(0xB7, 1)))
+        assertEquals(Protocol.EV_FED, Protocol.parseEvent(bytes(0xB7, 4)))
+        assertEquals(null, Protocol.parseEvent(bytes(0xB7, 9)))
+        assertEquals(null, Protocol.parseEvent(bytes(0x33, 1)))
+        assertEquals(null, Protocol.parseEvent(bytes(0xB7)))
+    }
+
+    @Test
     fun versions() {
         assert(newer("2.0", "1.x"))
         assert(newer("2.1", "2.0"))

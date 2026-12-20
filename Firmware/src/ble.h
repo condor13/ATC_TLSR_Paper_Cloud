@@ -9,6 +9,7 @@ bool ble_get_connected(void);
 bool ble_get_ota_started(void);
 void ble_send_temp(int16_t temp);
 void ble_send_battery(uint8_t value);
+void ble_send_event(uint8_t ev);
 void blt_pm_proc(void);
 
 int RxTxWrite(void *p);

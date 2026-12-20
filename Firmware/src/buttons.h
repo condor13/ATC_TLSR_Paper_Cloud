@@ -1,0 +1,11 @@
+#pragma once
+#include <stdint.h>
+
+// Two buttons on the LED pads (see flash.h HW_*). Events for pager_button():
+#define BTN_UP 1
+#define BTN_DOWN 2
+#define BTN_BOTH 3
+#define BTN_LONG 0x10 // or-ed in: held 0.7 s (both buttons: 2.5 s)
+
+// Read the buttons (main loop). Returns 1 while one is held: stay awake then.
+uint8_t buttons_poll(void);

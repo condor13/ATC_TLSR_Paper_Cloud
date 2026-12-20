@@ -12,7 +12,7 @@
 
 #define PAGER_PROTO_VERSION 2
 #define PAGER_FW_MAJOR 2
-#define PAGER_FW_MINOR 2
+#define PAGER_FW_MINOR 3
 
 // Flags for pager_show() / BLE opcodes 0x12, 0x16 and 0x17
 #define PAGER_FLAG_FULL_REFRESH 0x01 // full (flashing) refresh instead of partial
@@ -60,6 +60,16 @@
 #define PAGER_SET_RED 4        // u8 0/1, red accents on three colour panels
 #define PAGER_SET_BATTERY 5    // u8 BATTERY_AUTO / BATTERY_COIN / BATTERY_LIPO
 #define PAGER_SET_PET 6        // u8 minutes on the clock before the pet scene, 0 = never
+#define PAGER_SET_HARDWARE 7   // u8 HW_* bits (flash.h): LED fitted (0) or buttons on its pads
+
+// Button events sent to the phone (notification on the RxTx characteristic: 0xB7 <event>)
+#define PAGER_EV_REJECT_CALL 1 // hold Down on an incoming call
+#define PAGER_EV_SILENCE 2     // Up on an incoming call
+#define PAGER_EV_DISMISSED 3   // hold Down on a message: cleared on the pager
+#define PAGER_EV_FED 4         // hold Up on the pet: unread count cleared on the pager
+#define PAGER_EV_BYTE 0xB7
+
+#define PAGER_HISTORY 3 // messages kept for Up / Down
 
 #define PAGER_LIPO_SEEN_MV 3450 // a coin cell never gets here
 
@@ -73,6 +83,8 @@ typedef struct
     uint8_t icon;    // ICON_*
     uint8_t unread;  // notifications waiting on the phone (badge), 0 = none
     uint8_t age_min; // minutes the message has been shown (auto return)
+    uint8_t hist_pos;   // 0 = a new message; n = the n-th newest, picked with the buttons
+    uint8_t hist_count; // messages kept
     char title[PAGER_TITLE_MAX + 1];
     char body[PAGER_BODY_MAX + 1];
 } pager_state_t;
@@ -90,7 +102,7 @@ extern pager_state_t pager;
 extern pager_ambient_t pager_ambient;
 
 // Read-only info record behind the image characteristic (see README)
-#define PAGER_INFO_LEN 36
+#define PAGER_INFO_LEN 37
 extern uint8_t pager_info[PAGER_INFO_LEN];
 
 void pager_begin(const uint8_t *title, int len);
@@ -110,3 +122,7 @@ void pager_battery_reading(uint16_t mv);
 void pager_set_scene(const uint8_t *data, int len); // opcode 0x1B, see pet.h
 void pager_wake(void);                              // NFC tap: back from the pet scene to the clock
 uint8_t pager_pet_showing(void);
+void pager_button(uint8_t ev);         // buttons.h BTN_*
+void pager_hardware_changed(void);     // LED / buttons setting changed by the buttons themselves
+uint8_t pager_info_showing(void);      // both buttons held: the info screen
+uint8_t pager_pet_mood(void);          // 1 petted, 2 fed (until the next minute)

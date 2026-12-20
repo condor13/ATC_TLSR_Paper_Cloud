@@ -188,6 +188,13 @@ _attribute_ram_code_ void ble_send_temp(int16_t temp)
 	bls_att_pushNotifyData(TEMP_LEVEL_INPUT_DP_H, my_tempVal, 2);
 }
 
+// Button events for the app (pager.h PAGER_EV_*), on the RxTx characteristic
+void ble_send_event(uint8_t ev)
+{
+	uint8_t data[2] = {0xB7, ev};
+	bls_att_pushNotifyData(RxTx_CMD_OUT_DP_H, data, 2);
+}
+
 _attribute_ram_code_ void ble_send_battery(uint8_t value)
 {
 	my_batVal[0] = value;

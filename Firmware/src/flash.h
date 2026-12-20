@@ -7,6 +7,11 @@
 #define BATTERY_COIN 1 // 3 V lithium coin cell (original Hanshow power)
 #define BATTERY_LIPO 2 // single LiPo / Li-ion cell on the battery pads
 
+// Buttons on the LED pads (the LED resistors removed): red pad PD2, green pad PD3
+#define HW_BUTTONS 0x01     // the pads are buttons to GND, not LEDs
+#define HW_SWAP 0x02        // green pad is Up (default: red pad is Up)
+#define HW_COMMON_BLUE 0x04 // the buttons' common wire is on the blue pad (PA7), not GND
+
 typedef struct Settings_struct
 {
 	uint32_t magic;
@@ -28,6 +33,7 @@ typedef struct Settings_struct
 	char label[PAGER_LABEL_MAX + 1];// name shown on the clock screen (empty = ESL_xxxxxx), the BLE name stays
 	uint8_t battery_type;// BATTERY_AUTO / BATTERY_COIN / BATTERY_LIPO, how voltage maps to percent
 	uint8_t pet_delay_min;// show the pet scene after this many idle minutes on the clock (0 = never)
+	uint8_t hw_buttons;// HW_* bits: 0 = the RGB LED is fitted; buttons on the LED pads instead
 	uint8_t crc;// Needs to be at the last position otherwise the settings can not be validated on next boot!!!!
 } settings_struct;
 

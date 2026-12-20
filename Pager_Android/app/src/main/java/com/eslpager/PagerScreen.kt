@@ -39,6 +39,7 @@ interface PagerActions {
     fun setAutoClear(minutes: Int) {}
     fun setBatteryType(type: Int) {}
     fun setPetDelay(minutes: Int) {}
+    fun setHardware(bits: Int) {}
     fun setTapLink(onDone: (Boolean) -> Unit) {}
     fun updateFirmware() {}
     fun updateFromFile() {}
@@ -128,6 +129,34 @@ fun PagerScreen(p: PagerModel, nowMs: Long, ambient: Ambient, unread: Int, bundl
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(Protocol.BATTERY_AUTO to "Auto", Protocol.BATTERY_COIN to "Coin cell", Protocol.BATTERY_LIPO to "LiPo")
                     .forEach { (type, text) -> Chip(text, info.batteryType == type, canSet) { a.setBatteryType(type) } }
+            }
+        }
+        if (info?.hardware != null) {
+            val hw = info.hardware
+            val buttons = hw and Protocol.HW_BUTTONS != 0
+            Spacer(Modifier.height(20.dp))
+            Text("On the LED pads", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (buttons) "Up on the red pad, Down on the green pad. Clock: Up pet, Down last messages. " +
+                    "Message: Up / Down older / newer, hold Down to clear. Call: Up silences, hold Down declines. " +
+                    "Pet: Up pats, hold Up feeds it (marks all read), Down clock. Hold both for the info screen."
+                else "The LED blinks for new messages. Wired buttons instead? Choose Buttons, or hold both on the pager for 3 seconds.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("LED", !buttons, canSet) { a.setHardware(0) }
+                Chip("Buttons", buttons, canSet) { a.setHardware(Protocol.HW_BUTTONS or (hw and Protocol.HW_COMMON_BLUE)) }
+            }
+            if (buttons) {
+                Spacer(Modifier.height(6.dp))
+                ToggleRow("Swap Up and Down", "Up on the green pad", hw and Protocol.HW_SWAP != 0, canSet) { on ->
+                    a.setHardware(if (on) hw or Protocol.HW_SWAP else hw and Protocol.HW_SWAP.inv())
+                }
+                ToggleRow("Common wire on the blue pad", "Off: the buttons go to ground", hw and Protocol.HW_COMMON_BLUE != 0, canSet) { on ->
+                    a.setHardware(if (on) hw or Protocol.HW_COMMON_BLUE else hw and Protocol.HW_COMMON_BLUE.inv())
+                }
             }
         }
         Spacer(Modifier.height(12.dp))

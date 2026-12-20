@@ -61,6 +61,26 @@ typeface, black on white or white on black (*inverse*):
   weather icon, the month and usual sunrise/sunset times. The art is drawn by
   `Firmware/tools/pet_art.py`, which writes `Firmware/src/pet_art.h`.
 
+**Buttons instead of the LED** (firmware 2.3): with the LED resistors removed, two
+push buttons can go on the LED pads: Up on the red pad (PD2), Down on the green pad
+(PD3), their other side to ground or to the blue pad (PA7, which the firmware then holds
+low). Never wire a button to the VCC pad. Switch the firmware to buttons by holding both
+for about 3 seconds (it also finds out whether the common wire is on the blue pad), or
+in the app / web page. Holding both again shows an info screen (firmware, name,
+battery, wiring); any press closes it. With the LED still fitted nothing changes: the
+firmware never drives a pin high, so a button pressed while the LED is in use is safe.
+
+Screen | Up | Down | Hold Up | Hold Down
+-------|----|------|---------|----------
+Clock | pet scene | last messages | | 
+Message | older | newer | | clear (the phone clears it too)
+Incoming call | silence the ringer | | | decline the call
+Pet | pat it (a heart) | clock | feed it (two hearts, all read) | 
+
+The first press on a new, blinking message only acknowledges it. The last three
+messages are kept (calls that are ringing are not). Button events reach the app as RxTx
+notifications `0xB7, event` (1 decline call, 2 silence, 3 cleared, 4 fed).
+
 **Android app** (`Pager_Android`, install `Pager_Android/ESL-Pager.apk`, Android 8+):
 mirrors your phone's notifications and calls to one or several pagers, lets you write
 messages, choose which apps are forwarded, set each pager's name, inverse, red accents
@@ -112,7 +132,7 @@ Opcode | Payload | Meaning
 0x14 | uri_prefix, uri | NFC tap link (NDEF URI code, 0x04 = https://, max 63 bytes; 0xFF clears). Sent in one write, needs MTU > 65
 0x15 | - | acknowledge alert
 0x18 | unread | update the unread badge
-0x19 | key, value | setting, saved in flash: 1 inverse (0/1), 2 auto return (minutes, 0 = never), 3 label (text, empty = `ESL_XXXXXX`, max 20), 4 red accents (0/1), 5 battery (0 auto, 1 coin cell, 2 LiPo), 6 pet scene after (minutes, 0 = never)
+0x19 | key, value | setting, saved in flash: 1 inverse (0/1), 2 auto return (minutes, 0 = never), 3 label (text, empty = `ESL_XXXXXX`, max 20), 4 red accents (0/1), 5 battery (0 auto, 1 coin cell, 2 LiPo), 6 pet scene after (minutes, 0 = never), 7 LED pads (bit0 buttons, bit1 swap up/down, bit2 common wire on the blue pad; 0 = LED)
 0x1A | phone_batt, weather_icon, temp, event | clock extras: phone battery % (0xFF unknown), weather icon (0 none), temperature in °C (int8, -128 unknown), next event text
 0x1B | 21 bytes | pet scene weather (2.2): kind (1 clear, 2 partly, 3 cloudy, 4 fog, 5 drizzle, 6 rain, 7 freezing, 8 snow, 10 thunder, 11 hail), intensity 0-3, cloud %, wind km/h, gust km/h, wind east-west km/h (int8, + = to the right), feels-like °C (int8), humidity %, visibility ×100 m, sunrise and sunset (minutes after local midnight, 16 bit little-endian each), low and high °C (int8, -128 unknown), rain chance %, UV index, snow depth cm, moon age (days 0-29), season (0 spring .. 3 winter), is day
 
@@ -131,7 +151,7 @@ Reading the image characteristic returns 32 bytes on firmware 2.x (one byte befo
 protocol version (2), firmware major, minor, display model, colours (2 or 3), width
 (16 bit little-endian), height, inverse, auto return minutes, battery %, red accents,
 then the label (20 bytes, zero padded). Firmware 2.1 adds battery type (byte 32) and
-battery millivolts (bytes 33-34, little-endian), 2.2 the pet scene delay (byte 35). Settings survive firmware updates that
+battery millivolts (bytes 33-34, little-endian), 2.2 the pet scene delay (byte 35), 2.3 the LED pad setting (byte 36). Settings survive firmware updates that
 add new settings.
 
 #### Compiling:

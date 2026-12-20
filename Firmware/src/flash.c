@@ -63,6 +63,7 @@ void reset_settings_to_default(void)
 	settings.label[0] = 0;
 	settings.battery_type = BATTERY_AUTO;
 	settings.pet_delay_min = 5;
+	settings.hw_buttons = 0;
 }
 
 void save_settings_to_flash(void)

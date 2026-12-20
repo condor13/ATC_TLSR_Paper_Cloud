@@ -106,6 +106,16 @@
       <option value="15">15 min</option><option value="30">30 min</option>
     </select>
   </div>
+  <div class="row" id="hwrow">
+    <label class="check" for="hardware">On the LED pads</label>
+    <select id="hardware">
+      <option value="0">LED</option>
+      <option value="1">Buttons: up red, down green</option>
+      <option value="3">Buttons: up green, down red</option>
+      <option value="5">Buttons, common on blue: up red, down green</option>
+      <option value="7">Buttons, common on blue: up green, down red</option>
+    </select>
+  </div>
 </section>
 
 <section>
@@ -146,7 +156,7 @@ const OTA_CHAR     = 0x331f;
 // Pager opcodes (see Firmware/src/epd_ble_service.c)
 const OP = { BEGIN: 0x10, APPEND: 0x11, SHOW: 0x12, DISMISS: 0x13, SET_URI: 0x14, ACK: 0x15, MESSAGE: 0x16,
              MESSAGE2: 0x17, UNREAD: 0x18, SETTING: 0x19, AMBIENT: 0x1A };
-const SET = { INVERSE: 1, AUTO_CLEAR: 2, LABEL: 3, RED: 4, BATTERY: 5, PET: 6 };
+const SET = { INVERSE: 1, AUTO_CLEAR: 2, LABEL: 3, RED: 4, BATTERY: 5, PET: 6, HARDWARE: 7 };
 const FLAG_FULL = 0x01, FLAG_ALERT = 0x02;
 const CHUNK = 18; // safe for the default 23 byte ATT MTU
 
@@ -178,7 +188,8 @@ function parseInfo(v) {
     colors: v.getUint8(4), width: v.getUint16(5, true), height: v.getUint8(7),
     inverse: !!v.getUint8(8), autoClear: v.getUint8(9), battery: v.getUint8(10), red: !!v.getUint8(11), label,
     batteryType: v21 ? v.getUint8(32) : null, batteryMv: v21 ? v.getUint16(33, true) : null,
-    petDelay: v.byteLength >= 36 ? v.getUint8(35) : null // firmware 2.2: pet scene
+    petDelay: v.byteLength >= 36 ? v.getUint8(35) : null, // firmware 2.2: pet scene
+    hardware: v.byteLength >= 37 ? v.getUint8(36) : null // firmware 2.3: LED or buttons
   };
 }
 
@@ -213,6 +224,8 @@ function showInfo() {
     if (![...ps.options].some(o => +o.value === info.petDelay)) ps.add(new Option(info.petDelay + ' min', info.petDelay));
     ps.value = info.petDelay;
   }
+  $('hwrow').style.display = info.hardware == null ? 'none' : '';
+  if (info.hardware != null) $('hardware').value = info.hardware & 7;
 }
 
 function setting(key, value) {
@@ -477,6 +490,7 @@ $('savelabel').onclick = () => enqueue(async () => {
 $('inverse').onchange = () => enqueue(() => write(setting(SET.INVERSE, $('inverse').checked ? 1 : 0)));
 $('red').onchange = () => enqueue(() => write(setting(SET.RED, $('red').checked ? 1 : 0)));
 $('petdelay').onchange = () => enqueue(async () => { await write(setting(SET.PET, +$('petdelay').value)); await readInfo(); });
+$('hardware').onchange = () => enqueue(async () => { await write(setting(SET.HARDWARE, +$('hardware').value)); await readInfo(); });
 $('batttype').onchange = () => enqueue(async () => { await write(setting(SET.BATTERY, +$('batttype').value)); await readInfo(); });
 $('autoclear').onchange = () => enqueue(() => write(setting(SET.AUTO_CLEAR, +$('autoclear').value)));
 $('fwfile').onchange = () => { $('flash').disabled = !epdChar || !$('fwfile').files.length || updating; otaProgress('', null); };

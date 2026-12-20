@@ -665,7 +665,7 @@ static void paint_clock(void)
 static void draw_pet_scene(void)
 {
     uint8_t *cv = (uint8_t *)&tiff;
-    uint8_t night = pet_compose(cv, ui_time, pager.unread, pager_ambient.weather_icon, pager_ambient.weather_temp);
+    uint8_t night = pet_compose(cv, ui_time, pager.unread, pager_ambient.weather_icon, pager_ambient.weather_temp, pager_pet_mood());
     for (int y = 0; y < PET_H; y++)
         for (int x = 0; x < PET_W; x++)
         {
@@ -715,9 +715,47 @@ static void paint_pet(void)
     }
 }
 
+// Info screen (both buttons held): firmware, name, battery, button wiring
+static void paint_info(void)
+{
+    char buff[48];
+    int n;
+    int w = ui_w;
+    paint_status_header();
+    const GFXfont *f = ui_small;
+    int lh = cap_height(f) + 9;
+    int y = UI_RULE_Y + 6 + cap_height(f);
+    uint8_t level = get_battery_level(ui_batt_mv);
+    const char *batt = settings.battery_type == BATTERY_LIPO ? "LiPo" : settings.battery_type == BATTERY_COIN ? "coin" : "auto";
+    const char *lines[5];
+    char l0[40], l1[40], l2[40], l3[40], l4[40];
+    sprintf(l0, "Firmware %d.%d  %dx%d", PAGER_FW_MAJOR, PAGER_FW_MINOR, ui_w, ui_vh);
+    sprintf(l1, "ESL_%02X%02X%02X  %s", mac_public[2], mac_public[1], mac_public[0], settings.label);
+    sprintf(l2, "Battery %d.%02d V  %d%%  %s", ui_batt_mv / 1000, (ui_batt_mv % 1000) / 10, level, batt);
+    if (settings.hw_buttons & HW_BUTTONS)
+    {
+        uint8_t sw = settings.hw_buttons & HW_SWAP;
+        sprintf(l3, "Buttons: up %s, down %s", sw ? "green" : "red", sw ? "red" : "green");
+        sprintf(l4, "%s", (settings.hw_buttons & HW_COMMON_BLUE) ? "Common on blue, any key closes" : "Any button closes");
+    }
+    else
+    {
+        sprintf(l3, "LED fitted, no buttons");
+        sprintf(l4, "Any button closes");
+    }
+    lines[0] = l0; lines[1] = l1; lines[2] = l2; lines[3] = l3; lines[4] = l4;
+    for (int i = 0; i < 5 && y <= ui_vh - 4; i++, y += lh)
+    {
+        n = fit_width(f, lines[i], strlen(lines[i]), w - 2 * UI_MARGIN);
+        draw_text(f, UI_MARGIN, y, lines[i], n, i == 4 ? INK_ACC : INK_FG);
+    }
+}
+
 static void paint_idle(void)
 {
-    if (pager_pet_showing() && ui_w == PET_W && ui_vh == 122)
+    if (pager_info_showing())
+        paint_info();
+    else if (pager_pet_showing() && ui_w == PET_W && ui_vh == 122)
         paint_pet();
     else
         paint_clock();
@@ -849,7 +887,12 @@ static void paint_message(void)
     int xr = w - UI_MARGIN - text_width(ui_small, buff, n);
     draw_text(ui_small, xr, UI_HEADER_BASE, buff, n, INK_FG);
     xr -= 8;
-    if (pager.unread > 1)
+    if (pager.hist_pos) // looking back through the kept messages
+    {
+        n = sprintf(buff, "%d/%d", pager.hist_pos, pager.hist_count);
+        xr -= draw_pill(xr, UI_HEADER_BASE, buff, n) + 6;
+    }
+    else if (pager.unread > 1)
     {
         n = pager.unread > 99 ? sprintf(buff, "+99") : sprintf(buff, "+%d", pager.unread - 1);
         xr -= draw_pill(xr, UI_HEADER_BASE, buff, n) + 6;

@@ -59,6 +59,16 @@ class Inbox {
         }
     }
 
+    /** The ringing call, if any. */
+    fun callKey(): String? = items.values.lastOrNull { it.message.kind == Protocol.KIND_CALL }?.key
+
+    /** Everything but a ringing call counts as read (fed the pet on the pager). */
+    fun markAllRead() {
+        items.values.removeAll { it.message.kind != Protocol.KIND_CALL }
+        if (shownKey != null && shownKey !in items) shownKey = null
+        changed()
+    }
+
     /** The user cleared the pager by hand: keep the list, show the clock. */
     fun cleared() {
         shownKey = null

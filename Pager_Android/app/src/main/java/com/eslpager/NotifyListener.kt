@@ -1,6 +1,7 @@
 package com.eslpager
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -19,6 +20,7 @@ class NotifyListener : NotificationListenerService() {
     private var lastSentMs = 0L
 
     override fun onListenerConnected() {
+        active = this
         app.pagers.connectAll()
     }
 
@@ -31,6 +33,7 @@ class NotifyListener : NotificationListenerService() {
             Notification.CATEGORY_CALL -> {
                 if (!s.calls) return
                 if (!isRinging(n)) { // answered: the call screen can go
+                    PagerEvents.callEnded(this)
                     apply(app.inbox.remove(sbn.key, true))
                     return
                 }
@@ -63,7 +66,17 @@ class NotifyListener : NotificationListenerService() {
         apply(app.inbox.post(Inbox.Item(sbn.key, message, s.alert)))
     }
 
+    override fun onListenerDisconnected() {
+        if (active === this) active = null
+    }
+
+    override fun onDestroy() {
+        if (active === this) active = null
+        super.onDestroy()
+    }
+
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (sbn.notification.category == Notification.CATEGORY_CALL) PagerEvents.callEnded(this)
         if (sbn.key == lastContent?.substringBefore('|')) lastContent = null
         apply(app.inbox.remove(sbn.key, app.prefs.value.clearOnDismiss))
     }
@@ -137,10 +150,47 @@ class NotifyListener : NotificationListenerService() {
         return title to body
     }
 
-    private companion object {
+    /** Press the call notification's decline (or hang up) button. */
+    private fun declineCall(key: String): Boolean {
+        val sbn = findActive(key) ?: return false
+        val n = sbn.notification
+        val pi: PendingIntent? = extraIntent(n, EXTRA_DECLINE_INTENT) ?: extraIntent(n, EXTRA_HANG_UP_INTENT)
+            ?: n.actions?.firstOrNull { a -> DECLINE_WORDS.containsMatchIn(a.title?.toString().orEmpty()) }?.actionIntent
+        if (pi == null) return false
+        return try {
+            pi.send()
+            true
+        } catch (e: PendingIntent.CanceledException) {
+            false
+        }
+    }
+
+    private fun findActive(key: String): StatusBarNotification? =
+        try { getActiveNotifications(arrayOf(key))?.firstOrNull() } catch (e: Exception) { null }
+
+    private fun extraIntent(n: Notification, name: String): PendingIntent? =
+        if (Build.VERSION.SDK_INT >= 33) n.extras.getParcelable(name, PendingIntent::class.java)
+        else @Suppress("DEPRECATION") n.extras.getParcelable(name)
+
+    companion object {
+        private var active: NotifyListener? = null
+
+        /** Decline the call shown by notification [key]; false when that is not possible. */
+        fun decline(key: String) = active?.declineCall(key) ?: false
+
+        /** Remove notification [key] from the phone; false without notification access. */
+        fun cancel(key: String): Boolean {
+            val l = active ?: return false
+            if (l.findActive(key) == null) return false
+            return try { l.cancelNotification(key); true } catch (e: Exception) { false }
+        }
+
+        private val DECLINE_WORDS = Regex("decline|reject|hang ?up|dismiss|end call", RegexOption.IGNORE_CASE)
+        private const val EXTRA_DECLINE_INTENT = "android.declineIntent"
+        private const val EXTRA_HANG_UP_INTENT = "android.hangUpIntent"
         // Notification.CATEGORY_MISSED_CALL and the CallStyle extras are API 31; the values are stable
-        const val CATEGORY_MISSED_CALL = "missed_call"
-        const val EXTRA_CALL_TYPE = "android.callType"
-        const val CALL_TYPE_INCOMING = 1
+        private const val CATEGORY_MISSED_CALL = "missed_call"
+        private const val EXTRA_CALL_TYPE = "android.callType"
+        private const val CALL_TYPE_INCOMING = 1
     }
 }

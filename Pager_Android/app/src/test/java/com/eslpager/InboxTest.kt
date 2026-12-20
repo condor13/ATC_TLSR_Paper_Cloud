@@ -40,6 +40,20 @@ class InboxTest {
     }
 
     @Test
+    fun feedingMarksReadButKeepsTheCall() {
+        val b = Inbox()
+        b.post(note("a"))
+        b.post(note("b"))
+        assertEquals(null, b.callKey())
+        b.post(call("call"))
+        assertEquals("call", b.callKey())
+        b.markAllRead()
+        assertEquals(0, b.unread)
+        assertEquals("call", b.shownKey)
+        assertEquals(Inbox.Action.None, b.remove("a", clearOnDismiss = true))
+    }
+
+    @Test
     fun repostMovesToNewest() {
         val b = Inbox()
         b.post(note("a"))

@@ -8,6 +8,9 @@
 #include "battery.h"
 #include "flash.h"
 #include "pet.h"
+#include "led.h"
+#include "buttons.h"
+#include "ble.h"
 
 extern uint16_t battery_mv; // last reading, app.c
 extern settings_struct settings;
@@ -30,6 +33,16 @@ RAM static int body_len;
 RAM static uint8_t pager_idle_min; // minutes on the clock screen without a message or a tap
 RAM static uint8_t pager_pet_on;   // the pet scene replaces the clock
 RAM pet_weather_t pet_weather;
+RAM static uint8_t pager_info_on;  // the info screen (both buttons held)
+RAM static uint8_t pager_mood;     // 1 petted, 2 fed: a heart over the bunny this minute
+
+typedef struct
+{
+    uint8_t kind, icon;
+    char title[PAGER_TITLE_MAX + 1];
+    char body[PAGER_BODY_MAX + 1];
+} pager_saved_t;
+RAM static pager_saved_t pager_hist[PAGER_HISTORY]; // [0] = newest
 
 // Only printable ASCII exists in the fonts: map everything else to a space
 // (the phone side transliterates accents etc. before sending).
@@ -81,6 +94,18 @@ void pager_show_ex(uint8_t flags, uint8_t kind, uint8_t icon, uint8_t unread)
     pager.icon = icon <= ICON_LAST ? icon : ICON_NONE;
     pager.unread = unread;
     pager.age_min = 0;
+    pager.hist_pos = 0;
+    pager_info_on = 0;
+    if (pager.kind != PAGER_KIND_CALL) // a ringing call is not worth keeping
+    {
+        memmove(&pager_hist[1], &pager_hist[0], sizeof(pager_saved_t) * (PAGER_HISTORY - 1));
+        pager_hist[0].kind = pager.kind;
+        pager_hist[0].icon = pager.icon;
+        memcpy(pager_hist[0].title, pager.title, sizeof(pager.title));
+        memcpy(pager_hist[0].body, pager.body, sizeof(pager.body));
+        if (pager.hist_count < PAGER_HISTORY)
+            pager.hist_count++;
+    }
     pager_dirty = 1;
     pager_clock_dirty = 0;
     if (flags & PAGER_FLAG_FULL_REFRESH)
@@ -105,6 +130,7 @@ void pager_dismiss(void)
 {
     pager.active = 0;
     pager.alert = 0;
+    pager.hist_pos = 0;
     pager_dirty = 0;
     pager_clock_dirty = 1;
     pager_idle_min = 0;
@@ -187,6 +213,12 @@ void pager_set_setting(uint8_t key, const uint8_t *value, int len)
             return;
         settings.battery_type = value[0];
         break;
+    case PAGER_SET_HARDWARE:
+        if (len < 1 || value[0] > (HW_BUTTONS | HW_SWAP | HW_COMMON_BLUE))
+            return;
+        settings.hw_buttons = value[0];
+        init_led();
+        break;
     case PAGER_SET_PET:
         if (len < 1)
             return;
@@ -224,10 +256,149 @@ uint8_t pager_is_active(void)
     return pager.active;
 }
 
+uint8_t pager_info_showing(void)
+{
+    return pager_info_on;
+}
+
+uint8_t pager_pet_mood(void)
+{
+    return pager_mood;
+}
+
+void pager_hardware_changed(void)
+{
+    settings_save_pending = 1;
+}
+
+static void send_event(uint8_t ev)
+{
+    if (ble_get_connected())
+        ble_send_event(ev);
+}
+
+// Show the n-th newest kept message (1 = newest)
+static void show_kept(uint8_t n)
+{
+    if (n < 1 || n > pager.hist_count)
+        return;
+    pager_saved_t *m = &pager_hist[n - 1];
+    pager.kind = m->kind;
+    pager.icon = m->icon;
+    memcpy(pager.title, m->title, sizeof(pager.title));
+    memcpy(pager.body, m->body, sizeof(pager.body));
+    pager.active = 1;
+    pager.alert = 0;
+    pager.age_min = 0;
+    pager.hist_pos = n;
+    pager_dirty = 1;
+    pager_clock_dirty = 0;
+}
+
+// Up / Down (BTN_*), short or long. Clock: Up pet, Down last messages. Message: Up older,
+// Down newer, hold Down clear. Call: Up silence, hold Down decline. Pet: Up pat, hold Up
+// feed (clears the unread count), Down clock. Both held: info screen.
+void pager_button(uint8_t ev)
+{
+    pager_idle_min = 0;
+    if (pager_info_on)
+    {
+        pager_info_on = 0;
+        if (pager.active)
+            pager_dirty = pager_want_full = 1;
+        else
+            pager_clock_dirty = pager_clock_full = 1;
+        return;
+    }
+    if (ev == (BTN_BOTH | BTN_LONG))
+    {
+        pager_info_on = 1;
+        pager_clock_dirty = 1; // drawn by the idle painter
+        pager_clock_full = 1;
+        pager_dirty = 0;
+        return;
+    }
+    if (pager.alert && !(ev & BTN_LONG) && pager.kind != PAGER_KIND_CALL)
+    {
+        pager_ack(); // the first press only acknowledges
+        return;
+    }
+
+    if (pager.active && pager.kind == PAGER_KIND_CALL)
+    {
+        if (ev == (BTN_DOWN | BTN_LONG))
+        {
+            send_event(PAGER_EV_REJECT_CALL);
+            pager_dismiss();
+        }
+        else if (ev == BTN_UP)
+        {
+            send_event(PAGER_EV_SILENCE);
+            pager_ack();
+        }
+        return;
+    }
+
+    if (pager.active)
+    {
+        uint8_t pos = pager.hist_pos ? pager.hist_pos : 1;
+        if (ev == BTN_UP)
+            show_kept(pos + 1);
+        else if (ev == BTN_DOWN)
+            show_kept(pos - 1);
+        else if (ev == (BTN_DOWN | BTN_LONG))
+        {
+            if (!pager.hist_pos)
+                send_event(PAGER_EV_DISMISSED);
+            pager_dismiss();
+        }
+        return;
+    }
+
+    if (pager_pet_on)
+    {
+        if (ev == BTN_DOWN)
+        {
+            pager_pet_on = 0;
+            pager_clock_dirty = pager_clock_full = 1;
+        }
+        else if (ev == BTN_UP)
+        {
+            pager_mood = 1;
+            pager_clock_dirty = 1;
+        }
+        else if (ev == (BTN_UP | BTN_LONG))
+        {
+            pager_mood = 2;
+            pager.unread = 0;
+            send_event(PAGER_EV_FED);
+            pager_clock_dirty = 1;
+        }
+        return;
+    }
+
+    // clock screen
+    if (ev == BTN_UP)
+    {
+        pager_pet_on = 1;
+        pager_clock_dirty = pager_clock_full = 1;
+    }
+    else if (ev == BTN_DOWN)
+        show_kept(1);
+}
+
 // Called by the main loop whenever the minute changes.
 void pager_minute_tick(void)
 {
     uint8_t hour = (get_time() / 3600) % 24;
+    if (pager_info_on || pager_mood)
+    {
+        pager_info_on = 0;
+        pager_mood = 0;
+        pager_clock_full = 1;
+        if (pager.active)
+            pager_want_full = 1;
+    }
     if (pager.active)
     {
         if (pager.age_min < 255)
@@ -274,6 +445,7 @@ static void pager_info_refresh(void)
     pager_info[33] = battery_mv & 0xFF;
     pager_info[34] = battery_mv >> 8;
     pager_info[35] = settings.pet_delay_min;
+    pager_info[36] = settings.hw_buttons;
 }
 
 // Called with every new battery reading (main loop)

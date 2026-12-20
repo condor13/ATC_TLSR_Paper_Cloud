@@ -21,7 +21,7 @@ class PagerApp : Application() {
         super.onCreate()
         instance = this
         prefs = Prefs(this)
-        pagers = Pagers(this, prefs) { if (::ambient.isInitialized) ambient.value.value else null }
+        pagers = Pagers(this, prefs, { if (::ambient.isInitialized) ambient.value.value else null }) { _, ev -> PagerEvents.handle(this, ev) }
         ambient = AmbientSource(this, prefs) { pagers.pushAmbient(it) }
         pagers.sync()
         ambient.start()

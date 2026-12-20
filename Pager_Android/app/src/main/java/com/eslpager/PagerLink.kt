@@ -65,6 +65,7 @@ class PagerLink(
     name: String,
     private val onReady: (PagerLink) -> Unit = {},
     private val onBattery: (PagerLink, Int) -> Unit = { _, _ -> },
+    private val onEvent: (PagerLink, Int) -> Unit = { _, _ -> },
 ) {
     private val tag = "PagerLink"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -151,6 +152,7 @@ class PagerLink(
     fun setRedAccents(on: Boolean) = setting(Protocol.setting(Protocol.SET_RED, if (on) 1 else 0)) { it.copy(redAccents = on) }
     fun setAutoClear(minutes: Int) = setting(Protocol.setting(Protocol.SET_AUTO_CLEAR, minutes)) { it.copy(autoClearMin = minutes) }
     fun setPetDelay(minutes: Int) = setting(Protocol.setting(Protocol.SET_PET, minutes)) { it.copy(petDelayMin = minutes) }
+    fun setHardware(bits: Int) = setting(Protocol.setting(Protocol.SET_HARDWARE, bits)) { it.copy(hardware = bits) }
     fun setBatteryType(type: Int) = setting(Protocol.setting(Protocol.SET_BATTERY, type)) { it.copy(batteryType = type) }
     fun setLabel(text: String) = setting(Protocol.label(text)) { it.copy(label = Protocol.toAscii(text).take(Protocol.LABEL_MAX)) }
 
@@ -334,6 +336,7 @@ class PagerLink(
                 _state.update { it.copy(status = LinkState.Status.Connected, info = info, infoRead = true) }
                 ready.complete(true)
                 subscribeBattery(g)
+                if (info?.hardware != null) rxtxChar?.let { enableNotify(g, it) } // button events
                 onReady(this@PagerLink)
             }
         }
@@ -357,6 +360,7 @@ class PagerLink(
             when (c.uuid) {
                 Protocol.BATTERY_CHAR -> if (value.isNotEmpty()) battery(value[0].toInt() and 0xff)
                 Protocol.OTA_CHAR -> otaNotes.trySend(value.copyOf())
+                Protocol.RXTX_CHAR -> Protocol.parseEvent(value)?.let { onEvent(this@PagerLink, it) }
             }
         }
 

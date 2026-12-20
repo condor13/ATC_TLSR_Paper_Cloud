@@ -66,8 +66,9 @@ uint8_t pet_set_weather(const uint8_t *data, int len);
 
 // Draw the scene for local time t (seconds since 1970, local) into canvas
 // (PET_CANVAS_BYTES). weather_icon / temp are the clock screen's (fallback).
+// mood: 0 none, 1 petted (a heart), 2 fed (two hearts).
 // Returns 1 when the scene is a night scene (drawn light on dark).
-uint8_t pet_compose(uint8_t *canvas, uint32_t t, uint8_t unread, uint8_t weather_icon, int8_t temp);
+uint8_t pet_compose(uint8_t *canvas, uint32_t t, uint8_t unread, uint8_t weather_icon, int8_t temp, uint8_t mood);
 
 static inline uint8_t pet_get(const uint8_t *canvas, int x, int y)
 {

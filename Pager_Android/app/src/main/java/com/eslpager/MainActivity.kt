@@ -255,8 +255,15 @@ class MainActivity : ComponentActivity() {
             if (Protocol.isFirmwareImage(bytes)) confirm = "the chosen file" to bytes
             else problem = "That file is not a pager firmware image (ATC_Paper.bin)."
         }
+        val askCalls = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
         val actions = object : PagerActions {
             override fun back() = onBack()
+            override fun setHardware(bits: Int) {
+                link.setHardware(bits)
+                // declining a call from the pager falls back to Telecom, which needs this
+                if (bits and Protocol.HW_BUTTONS != 0 && Build.VERSION.SDK_INT >= 28 && !granted(Manifest.permission.ANSWER_PHONE_CALLS))
+                    askCalls.launch(Manifest.permission.ANSWER_PHONE_CALLS)
+            }
             override fun setLabel(text: String) { link.setLabel(text) }
             override fun setMirror(on: Boolean) = app.prefs.setMirror(address, on)
             override fun setInverse(on: Boolean) { link.setInverse(on) }

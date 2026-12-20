@@ -15,6 +15,8 @@
 #include "bart_tif.h"
 #include "nfc.h"
 #include "pager.h"
+#include "led.h"
+#include "buttons.h"
 
 RAM uint8_t battery_level;
 RAM uint16_t battery_mv;
@@ -33,6 +35,7 @@ _attribute_ram_code_ void user_init_normal(void)
     init_time();
     init_ble();
     init_flash();
+    init_led(); // again, now that the settings say LEDs or buttons
     init_nfc();
 
     // epd_display_tiff((uint8_t *)bart_tif, sizeof(bart_tif));
@@ -62,6 +65,8 @@ _attribute_ram_code_ void main_loop(void)
         ble_send_battery(battery_level);
         ble_send_temp(EPD_read_temp() * 10);
     }
+
+    uint8_t button_held = buttons_poll();
 
     nfc_handler();
     if (nfc_take_field_event())
@@ -112,8 +117,10 @@ _attribute_ram_code_ void main_loop(void)
             cpu_set_gpio_wakeup(NFC_IRQ, 0, nfc_wake);
             nfc_wakeup_armed = nfc_wake;
         }
-        if (nfc_wake)
-            bls_pm_setWakeupSource(PM_WAKEUP_PAD);
-        blt_pm_proc();
+        bls_pm_setWakeupSource(PM_WAKEUP_PAD); // buttons, and the NFC field when armed
+        if (button_held)
+            bls_pm_setSuspendMask(SUSPEND_DISABLE); // time the press
+        else
+            blt_pm_proc();
     }
 }
