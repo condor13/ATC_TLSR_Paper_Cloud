@@ -117,7 +117,7 @@
     </select>
   </div>
   <div class="row" id="btntestrow">
-    <button id="btntest">Test buttons (20 s)</button>
+    <button id="btntest">Test buttons (20 s)</button> <span class="hint" style="margin:0">page 2.4</span>
     <span class="hint" id="btntestout" style="margin:0"></span>
   </div>
 </section>
@@ -232,7 +232,8 @@ function showInfo() {
     ps.value = info.petDelay;
   }
   $('hwrow').style.display = info.hardware == null ? 'none' : '';
-  $('btntestrow').style.display = info.pads == null ? 'none' : '';
+  $('btntestrow').style.display = '';
+  $('btntestout').textContent = info.pads == null ? 'Needs firmware 2.4 on the pager (this one runs ' + info.version + '): update it below first.' : '';
   if (info.hardware != null) $('hardware').value = info.hardware & 7;
 }
 
@@ -510,7 +511,7 @@ function buttonName(ev) {
 }
 let testing = false;
 $('btntest').onclick = () => {
-  if (testing || !epdChar) return;
+  if (testing || !epdChar || !info || info.pads == null) return;
   testing = true;
   const out = $('btntestout'), until = Date.now() + 20000;
   let first = null;
