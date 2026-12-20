@@ -9,3 +9,8 @@
 
 // Read the buttons (main loop). Returns 1 while one is held: stay awake then.
 uint8_t buttons_poll(void);
+
+// Test: pads seen low right now (bit0 red, bit1 green, bit2 blue; read only)
+// and how many presses were seen since boot (any mode, wraps at 255).
+uint8_t buttons_raw(void);
+extern uint8_t buttons_presses;

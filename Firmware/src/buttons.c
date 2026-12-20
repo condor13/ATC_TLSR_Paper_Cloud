@@ -19,10 +19,16 @@ RAM static uint8_t b_held;      // every pin seen low during this press
 RAM static uint8_t b_long;      // the long press of this press has fired
 RAM static uint8_t b_blue_seen; // LED mode: the press was seen with the blue pad driven low
 RAM static uint32_t b_t0, b_probe;
+RAM uint8_t buttons_presses;
 
 static uint8_t read_pins(void)
 {
     return (gpio_read(LED_RED) ? 0 : 1) | (gpio_read(LED_GREEN) ? 0 : 2);
+}
+
+uint8_t buttons_raw(void)
+{
+    return read_pins() | (gpio_read(LED_BLUE) ? 0 : 4);
 }
 
 static uint8_t sample(void)
@@ -79,6 +85,7 @@ uint8_t buttons_poll(void)
     if (s && !b_prev)
     {
         b_t0 = clock_time();
+        buttons_presses++;
         b_held = 0;
         b_long = 0;
     }

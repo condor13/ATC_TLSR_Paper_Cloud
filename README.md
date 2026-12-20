@@ -151,7 +151,7 @@ Reading the image characteristic returns 32 bytes on firmware 2.x (one byte befo
 protocol version (2), firmware major, minor, display model, colours (2 or 3), width
 (16 bit little-endian), height, inverse, auto return minutes, battery %, red accents,
 then the label (20 bytes, zero padded). Firmware 2.1 adds battery type (byte 32) and
-battery millivolts (bytes 33-34, little-endian), 2.2 the pet scene delay (byte 35), 2.3 the LED pad setting (byte 36). Settings survive firmware updates that
+battery millivolts (bytes 33-34, little-endian), 2.2 the pet scene delay (byte 35), 2.3 the LED pad setting (byte 36), 2.4 a button test: pads low right now (byte 37, bit0 red, bit1 green, bit2 blue), presses seen since boot (byte 38), last button action (byte 39). The web page has a "Test buttons" panel that shows these live. Settings survive firmware updates that
 add new settings.
 
 #### Compiling:

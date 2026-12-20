@@ -116,6 +116,10 @@
       <option value="7">Buttons, common on blue: up green, down red</option>
     </select>
   </div>
+  <div class="row" id="btntestrow">
+    <button id="btntest">Test buttons (20 s)</button>
+    <span class="hint" id="btntestout" style="margin:0"></span>
+  </div>
 </section>
 
 <section>
@@ -189,7 +193,10 @@ function parseInfo(v) {
     inverse: !!v.getUint8(8), autoClear: v.getUint8(9), battery: v.getUint8(10), red: !!v.getUint8(11), label,
     batteryType: v21 ? v.getUint8(32) : null, batteryMv: v21 ? v.getUint16(33, true) : null,
     petDelay: v.byteLength >= 36 ? v.getUint8(35) : null, // firmware 2.2: pet scene
-    hardware: v.byteLength >= 37 ? v.getUint8(36) : null // firmware 2.3: LED or buttons
+    hardware: v.byteLength >= 37 ? v.getUint8(36) : null, // firmware 2.3: LED or buttons
+    pads: v.byteLength >= 40 ? v.getUint8(37) : null,     // firmware 2.4: pads low right now
+    presses: v.byteLength >= 40 ? v.getUint8(38) : null,  // presses seen since boot
+    lastButton: v.byteLength >= 40 ? v.getUint8(39) : null
   };
 }
 
@@ -225,6 +232,7 @@ function showInfo() {
     ps.value = info.petDelay;
   }
   $('hwrow').style.display = info.hardware == null ? 'none' : '';
+  $('btntestrow').style.display = info.pads == null ? 'none' : '';
   if (info.hardware != null) $('hardware').value = info.hardware & 7;
 }
 
@@ -494,6 +502,28 @@ $('hardware').onchange = () => enqueue(async () => { await write(setting(SET.HAR
 $('batttype').onchange = () => enqueue(async () => { await write(setting(SET.BATTERY, +$('batttype').value)); await readInfo(); });
 $('autoclear').onchange = () => enqueue(() => write(setting(SET.AUTO_CLEAR, +$('autoclear').value)));
 $('fwfile').onchange = () => { $('flash').disabled = !epdChar || !$('fwfile').files.length || updating; otaProgress('', null); };
+// Button test: read the pads a few times a second while the buttons are pressed
+function buttonName(ev) {
+  if (!ev) return 'none yet';
+  const b = { 1: 'Up', 2: 'Down', 3: 'both' }[ev & 3] || '?';
+  return b + (ev & 0x10 ? ' (held)' : '');
+}
+let testing = false;
+$('btntest').onclick = () => {
+  if (testing || !epdChar) return;
+  testing = true;
+  const out = $('btntestout'), until = Date.now() + 20000;
+  let first = null;
+  const step = () => enqueue(async () => {
+    try { info = parseInfo(await epdChar.readValue()); } catch (e) { out.textContent = 'read failed: ' + e.message; testing = false; return; }
+    if (first == null) first = info.presses;
+    const low = (bit, name) => name + (info.pads & bit ? ' LOW (pressed)' : ' high');
+    out.textContent = [low(1, 'red pad'), low(2, 'green pad'), low(4, 'blue pad')].join(' · ') +
+      ' · presses seen: ' + ((info.presses - first + 256) % 256) + ' · last action: ' + buttonName(info.lastButton);
+    if (Date.now() < until) setTimeout(step, 250); else { testing = false; out.textContent += ' · test done'; }
+  });
+  step();
+};
 $('flash').onclick = () => enqueue(async () => {
   const image = new Uint8Array(await $('fwfile').files[0].arrayBuffer());
   if (!isFirmwareImage(image)) { otaProgress('That file is not a pager firmware image.', null); return; }

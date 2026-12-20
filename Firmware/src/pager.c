@@ -298,8 +298,11 @@ static void show_kept(uint8_t n)
 // Up / Down (BTN_*), short or long. Clock: Up pet, Down last messages. Message: Up older,
 // Down newer, hold Down clear. Call: Up silence, hold Down decline. Pet: Up pat, hold Up
 // feed (clears the unread count), Down clock. Both held: info screen.
+RAM static uint8_t pager_last_button;
+
 void pager_button(uint8_t ev)
 {
+    pager_last_button = ev;
     pager_idle_min = 0;
     if (pager_info_on)
     {
@@ -446,6 +449,9 @@ static void pager_info_refresh(void)
     pager_info[34] = battery_mv >> 8;
     pager_info[35] = settings.pet_delay_min;
     pager_info[36] = settings.hw_buttons;
+    pager_info[37] = buttons_raw();      // button test: pads low now
+    pager_info[38] = buttons_presses;    // presses seen since boot
+    pager_info[39] = pager_last_button; // last button event acted on
 }
 
 // Called with every new battery reading (main loop)

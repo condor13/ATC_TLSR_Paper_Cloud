@@ -12,7 +12,7 @@
 
 #define PAGER_PROTO_VERSION 2
 #define PAGER_FW_MAJOR 2
-#define PAGER_FW_MINOR 3
+#define PAGER_FW_MINOR 4
 
 // Flags for pager_show() / BLE opcodes 0x12, 0x16 and 0x17
 #define PAGER_FLAG_FULL_REFRESH 0x01 // full (flashing) refresh instead of partial
@@ -102,7 +102,7 @@ extern pager_state_t pager;
 extern pager_ambient_t pager_ambient;
 
 // Read-only info record behind the image characteristic (see README)
-#define PAGER_INFO_LEN 37
+#define PAGER_INFO_LEN 40
 extern uint8_t pager_info[PAGER_INFO_LEN];
 
 void pager_begin(const uint8_t *title, int len);
